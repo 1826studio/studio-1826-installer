@@ -47,6 +47,32 @@ test('historyDays: строит включённый диапазон и огр�
     assert.equal(m.historyDays('не дата', '2026-11-01'), null);
 });
 
+test('парковка: часы берутся из количества товарной строки, другие товары не считаются', () => {
+    assert.equal(m.parkingHoursFromRows([
+        { PRODUCT_NAME: 'Парковка (1 час) (П)', QUANTITY: '8' },
+        { PRODUCT_NAME: 'Парковка (1 час) (П)', QUANTITY: '2' },
+        { PRODUCT_NAME: 'Зал 75 (П)', QUANTITY: '1' },
+        { PRODUCT_NAME: 'Парковка на день', QUANTITY: '1' }
+    ]), 10);
+    assert.equal(m.parkingHoursFromRows(null), 0);
+});
+
+test('парковка за период: каждый день, оба филиала, нулевой день и ошибка загрузки', () => {
+    const report = m.summarizeParkingPeriod([
+        { day: '2026-12-01', parkingRows: [
+            { hours: 8, branch: 'P' }, { hours: 2, branch: 'C' }, { hours: 1, branch: null }
+        ] },
+        { day: '2026-12-02', parkingRows: [] },
+        { day: '2026-12-03', error: 'REST недоступен' }
+    ]);
+
+    assert.deepEqual(report.days[0], { day: '2026-12-01', P: 8, C: 2, unknown: 1, total: 11 });
+    assert.deepEqual(report.days[1], { day: '2026-12-02', P: 0, C: 0, unknown: 0, total: 0 });
+    assert.deepEqual(report.days[2], { day: '2026-12-03', error: 'REST недоступен' });
+    assert.deepEqual(report.totals, { P: 8, C: 2, unknown: 1, total: 11 });
+    assert.equal(report.failed, 1);
+});
+
 test('Оборудование на 3 дня: даты, залы и количество выбранного филиала', () => {
     const report = m.buildEquipmentMultiDayText([
         { day: '2026-11-18', records: [

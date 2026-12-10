@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.12.0 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.12.1 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.12.0
+// @version      5.12.1
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.12.0';
+    const VERSION = '5.12.1';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -85,6 +85,7 @@
     const ACTIONS_ID = 'studio1826-actions-v34';
     const DAY_DIALOG_ID = 'studio1826-day-dialog-v34';
     const HISTORY_DIALOG_ID = 'studio1826-history-dialog-v1';
+    const PARKING_DIALOG_ID = 'studio1826-parking-dialog-v1';
     const CHIP_ID = 'studio1826-chip';
     const CHIP_SLOT_ID = 'studio1826-chip-slot';
 
@@ -1246,6 +1247,7 @@
             html.s26-overlay-open #${WIDGET_ID},
             html.s26-overlay-open #${DAY_DIALOG_ID},
             html.s26-overlay-open #${HISTORY_DIALOG_ID},
+            html.s26-overlay-open #${PARKING_DIALOG_ID},
             html.s26-overlay-open #${TOAST_ID} {
                 display: none !important;
             }
@@ -1653,6 +1655,66 @@
                 #${HISTORY_DIALOG_ID} .dh-label:first-child { grid-column: 1 / -1; }
                 #${HISTORY_DIALOG_ID} .dh-audit-grid { grid-template-columns: 1fr; }
                 #${HISTORY_DIALOG_ID} .dh-columns { grid-template-columns: 1fr; }
+            }
+        `,
+        parkingDialog: `
+            #${PARKING_DIALOG_ID} {
+                position: fixed; z-index: 1000001;
+                width: min(620px, calc(100vw - 16px));
+                max-height: calc(100vh - 16px); overflow: auto;
+                padding: 14px 15px; color: #fff; background: #202020;
+                border: 1px solid #444; border-radius: 10px;
+                box-shadow: 0 5px 24px #0006;
+                font: 13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+            }
+            #${PARKING_DIALOG_ID}[hidden] { display: none !important; }
+            #${PARKING_DIALOG_ID} * { box-sizing: border-box; }
+            #${PARKING_DIALOG_ID} .pk-head,
+            #${PARKING_DIALOG_ID} .pk-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+            #${PARKING_DIALOG_ID} .pk-head { margin-bottom: 12px; font-weight: 700; }
+            #${PARKING_DIALOG_ID} .pk-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; }
+            #${PARKING_DIALOG_ID} label { display: grid; gap: 4px; color: #aaa; font-size: 11px; }
+            #${PARKING_DIALOG_ID} input {
+                width: 100%; min-height: 34px; padding: 7px 8px;
+                border: 1px solid #555; border-radius: 6px;
+                background: #141414; color: #fff; font: inherit;
+            }
+            #${PARKING_DIALOG_ID} button {
+                min-height: 34px; padding: 6px 10px;
+                border: 1px solid #555; border-radius: 6px;
+                background: transparent; color: inherit; font: inherit; cursor: pointer;
+            }
+            #${PARKING_DIALOG_ID} .pk-run { background: #fff; border-color: #fff; color: #171717; font-weight: 700; }
+            #${PARKING_DIALOG_ID} button:disabled { opacity: .5; cursor: default; }
+            #${PARKING_DIALOG_ID} .pk-status { min-height: 18px; margin: 10px 0; color: #aaa; font-size: 11px; }
+            #${PARKING_DIALOG_ID} .pk-status.pk-warn { color: #f0b429; }
+            #${PARKING_DIALOG_ID} .pk-note { margin: 8px 0; color: #aaa; font-size: 11px; }
+            #${PARKING_DIALOG_ID} .pk-grid {
+                display: grid; grid-template-columns: 1fr repeat(3, minmax(70px, auto));
+                gap: 0 8px; align-items: center;
+            }
+            #${PARKING_DIALOG_ID} .pk-grid > span { padding: 7px 2px; border-top: 1px solid #444; }
+            #${PARKING_DIALOG_ID} .pk-grid > .pk-num { text-align: right; }
+            #${PARKING_DIALOG_ID} .pk-grid > .pk-header { color: #aaa; font-size: 11px; font-weight: 700; }
+            #${PARKING_DIALOG_ID} .pk-grid > .pk-total { font-weight: 700; }
+            #${PARKING_DIALOG_ID} .pk-grid > .pk-missing { color: #f0b429; }
+            #${PARKING_DIALOG_ID}[data-skin="light"] {
+                color: #2b2f36; background: #fff; border-color: #e0e4e9;
+            }
+            #${PARKING_DIALOG_ID}[data-skin="light"] label,
+            #${PARKING_DIALOG_ID}[data-skin="light"] .pk-status,
+            #${PARKING_DIALOG_ID}[data-skin="light"] .pk-note,
+            #${PARKING_DIALOG_ID}[data-skin="light"] .pk-grid > .pk-header { color: #68727d; }
+            #${PARKING_DIALOG_ID}[data-skin="light"] input { background: #f4f6f8; border-color: #d5dae0; color: #333; }
+            #${PARKING_DIALOG_ID}[data-skin="light"] button { border-color: #cfd5db; color: #4b5560; }
+            #${PARKING_DIALOG_ID}[data-skin="light"] .pk-run {
+                background: var(--ui-color-primary, #2067b0); border-color: var(--ui-color-primary, #2067b0); color: #fff;
+            }
+            #${PARKING_DIALOG_ID}[data-skin="light"] .pk-grid > span { border-top-color: #e0e4e9; }
+            @media (max-width: 480px) {
+                #${PARKING_DIALOG_ID} .pk-form { grid-template-columns: 1fr 1fr; }
+                #${PARKING_DIALOG_ID} .pk-run { grid-column: 1 / -1; }
+                #${PARKING_DIALOG_ID} .pk-grid { grid-template-columns: 1fr repeat(3, minmax(50px, auto)); gap: 0 3px; }
             }
         `,
         /* 4.6.0: светлое оформление в стиле Bitrix24 (белая карточка, акцент #2067b0).
@@ -3661,6 +3723,44 @@
         return Array.from({ length: count }, (_, index) => shiftDay(start, index));
     }
 
+    /* Количество товара «Парковка (1 час)» равно оплаченным часам. */
+    function parkingHoursFromRows(rows) {
+        return (Array.isArray(rows) ? rows : []).reduce((hours, row) => {
+            if (!/^\s*Парковка\s*\(\s*1\s*час\s*\)/i.test(String(row && row.PRODUCT_NAME || ''))) return hours;
+
+            return hours + Math.max(0, parseNumber(row.QUANTITY));
+        }, 0);
+    }
+
+    /* Сохраняем каждый день диапазона, включая нулевые и не загруженные дни. */
+    function summarizeParkingPeriod(entries) {
+        const days = (entries || []).map(entry => {
+            if (!entry || entry.error || !Array.isArray(entry.parkingRows)) {
+                return { day: entry && entry.day || '', error: entry && entry.error || 'нет данных' };
+            }
+
+            const result = { day: entry.day, P: 0, C: 0, unknown: 0, total: 0 };
+
+            entry.parkingRows.forEach(row => {
+                const hours = Math.max(0, parseNumber(row && row.hours));
+                const branch = row && (row.branch === 'P' || row.branch === 'C') ? row.branch : 'unknown';
+
+                result[branch] += hours;
+                result.total += hours;
+            });
+
+            return result;
+        });
+        const totals = { P: 0, C: 0, unknown: 0, total: 0 };
+
+        days.forEach(day => {
+            if (day.error) return;
+            Object.keys(totals).forEach(key => { totals[key] += day[key]; });
+        });
+
+        return { days, totals, failed: days.filter(day => day.error).length };
+    }
+
     /*
      * Компактный список оборудования на несколько дней для копирования в чат.
      * Каждый день берётся отдельно, поэтому внутри зала сохраняется правило
@@ -4064,16 +4164,26 @@
         }
 
         const records = [];
+        const parkingRows = [];
         let withoutHall = 0;
 
         active.forEach(deal => {
-            const record = dealToRecord(deal, rowsById.get(String(deal.ID)));
+            const rows = rowsById.get(String(deal.ID));
+            const record = dealToRecord(deal, rows);
 
             if (record) records.push(record);
             else withoutHall += 1;
+
+            rows.forEach(row => {
+                const hours = parkingHoursFromRows([row]);
+                if (hours > 0) parkingRows.push({
+                    id: String(deal.ID), hours,
+                    branch: categoryFromHall(row.PRODUCT_NAME) || categoryFromHall(record && record.hall)
+                });
+            });
         });
 
-        return { records, total: deals.length, excluded: deals.length - active.length, withoutHall };
+        return { records, parkingRows, total: deals.length, excluded: deals.length - active.length, withoutHall };
     }
 
     function startCollector() {
@@ -6595,6 +6705,7 @@
                 STYLES.actions,
                 STYLES.dayDialog,
                 STYLES.historyDialog,
+                STYLES.parkingDialog,
                 STYLES.skin,
                 STYLES.native,
                 STYLES.v5,
@@ -7348,6 +7459,12 @@
                 title: 'Найти прибор по броням обоих филиалов за выбранный период'
             }, ['Где был прибор за период…']));
 
+            bar.appendChild(el('button', {
+                type: 'button',
+                className: 'da-btn da-parking',
+                title: 'Посмотреть часы парковки по дням за выбранный период'
+            }, ['Парковка по дням…']));
+
             const dialog = document.createElement('div');
             dialog.id = DAY_DIALOG_ID;
             dialog.hidden = true;
@@ -7677,6 +7794,137 @@
                     historyTo.value = historyTo.value || baseDayIso();
                     placeHistoryDialog();
                 }
+            });
+
+            const parkingDialog = el('div', { id: PARKING_DIALOG_ID, hidden: 'hidden' }, [
+                el('div', { className: 'pk-head' }, [
+                    el('span', {}, ['Парковка по дням']),
+                    el('div', { className: 'pk-actions' }, [
+                        el('button', { type: 'button', className: 'pk-copy', disabled: 'disabled' }, ['Скопировать']),
+                        el('button', { type: 'button', className: 'pk-close', 'aria-label': 'Закрыть' }, ['✕'])
+                    ])
+                ]),
+                el('div', { className: 'pk-form' }, [
+                    el('label', {}, ['С', el('input', { className: 'pk-from', type: 'date' })]),
+                    el('label', {}, ['По', el('input', { className: 'pk-to', type: 'date' })]),
+                    el('button', { type: 'button', className: 'pk-run' }, ['Показать'])
+                ]),
+                el('div', { className: 'pk-status', 'aria-live': 'polite' }),
+                el('div', { className: 'pk-note' }, ['Часы по количеству товара «Парковка (1 час)» в активных бронях. Дата — день начала брони.']),
+                el('div', { className: 'pk-result' }, ['Выберите период до 62 дней.'])
+            ]);
+            document.body.appendChild(parkingDialog);
+
+            const parkingFrom = parkingDialog.querySelector('.pk-from');
+            const parkingTo = parkingDialog.querySelector('.pk-to');
+            const parkingRun = parkingDialog.querySelector('.pk-run');
+            const parkingCopy = parkingDialog.querySelector('.pk-copy');
+            const parkingStatus = parkingDialog.querySelector('.pk-status');
+            const parkingResult = parkingDialog.querySelector('.pk-result');
+            let parkingRunToken = 0;
+            let parkingCopyText = '';
+
+            parkingFrom.value = shiftDay(baseDayIso(), -6);
+            parkingTo.value = baseDayIso();
+
+            function placeParkingDialog() {
+                const width = Math.min(620, window.innerWidth - 16);
+                const height = Math.min(parkingDialog.scrollHeight || 300, window.innerHeight - 16);
+                parkingDialog.style.left = Math.max(8, (window.innerWidth - width) / 2) + 'px';
+                parkingDialog.style.top = Math.max(8, (window.innerHeight - height) / 2) + 'px';
+            }
+
+            function renderParking(report, from, to) {
+                const grid = el('div', { className: 'pk-grid' });
+                const addCell = (value, className = '') => grid.appendChild(el('span', { className }, [String(value)]));
+                const hourText = hours => formatQuantity(hours);
+                const lines = [`Парковка · ${historyDateLabel(from)}–${historyDateLabel(to)}`];
+
+                ['Дата', 'Всего, ч', 'П, ч', 'С, ч'].forEach(label => addCell(label, 'pk-header'));
+                report.days.forEach(day => {
+                    const date = historyDateLabel(day.day);
+                    addCell(date, day.error ? 'pk-missing' : '');
+                    if (day.error) {
+                        addCell('нет данных', 'pk-missing');
+                        addCell('—');
+                        addCell('—');
+                        lines.push(`${date} — нет данных`);
+                        return;
+                    }
+
+                    addCell(hourText(day.total), 'pk-num');
+                    addCell(hourText(day.P), 'pk-num');
+                    addCell(hourText(day.C), 'pk-num');
+                    lines.push(`${date} — ${hourText(day.total)} ч (П ${hourText(day.P)}, С ${hourText(day.C)})${day.unknown ? `, без филиала ${hourText(day.unknown)} ч` : ''}`);
+                });
+                addCell('Итого', 'pk-total');
+                addCell(hourText(report.totals.total), 'pk-num pk-total');
+                addCell(hourText(report.totals.P), 'pk-num pk-total');
+                addCell(hourText(report.totals.C), 'pk-num pk-total');
+                lines.push(`Итого: ${hourText(report.totals.total)} ч${report.failed ? ` (без ${report.failed} дн. с ошибкой)` : ''}`);
+
+                parkingResult.replaceChildren(grid);
+                if (report.totals.unknown) {
+                    parkingResult.appendChild(el('div', { className: 'pk-note' }, [`Без определённого филиала: ${hourText(report.totals.unknown)} ч. Эти часы включены в «Всего».`]));
+                }
+                parkingCopyText = lines.join('\n');
+                parkingCopy.disabled = false;
+                placeParkingDialog();
+            }
+
+            async function runParkingSearch() {
+                const from = parkingFrom.value;
+                const to = parkingTo.value;
+                const days = historyDays(from, to);
+                if (!days) {
+                    parkingStatus.classList.add('pk-warn');
+                    parkingStatus.textContent = 'Укажите корректный период от 1 до 62 дней.';
+                    return;
+                }
+
+                const token = ++parkingRunToken;
+                const entries = [];
+                parkingRun.disabled = true;
+                parkingFrom.disabled = true;
+                parkingTo.disabled = true;
+                parkingCopy.disabled = true;
+                parkingCopyText = '';
+                parkingResult.replaceChildren();
+                parkingStatus.classList.remove('pk-warn');
+
+                for (let index = 0; index < days.length; index += 1) {
+                    if (token !== parkingRunToken) return;
+                    const day = days[index];
+                    parkingStatus.textContent = `Загружаю ${historyDateLabel(day)} (${index + 1}/${days.length})…`;
+                    const entry = await loadDay(day);
+                    entries.push({ day, parkingRows: entry && entry.parkingRows, error: entry && entry.error });
+                }
+
+                const report = summarizeParkingPeriod(entries);
+                renderParking(report, from, to);
+                parkingStatus.classList.toggle('pk-warn', report.failed > 0);
+                parkingStatus.textContent = report.failed
+                    ? `Готово частично: не загружено дней ${report.failed}. В итог они не входят.`
+                    : `Готово: проверено дней ${days.length}.`;
+                parkingRun.disabled = false;
+                parkingFrom.disabled = false;
+                parkingTo.disabled = false;
+            }
+
+            parkingDialog.querySelector('.pk-close').addEventListener('click', () => { parkingDialog.hidden = true; });
+            parkingRun.addEventListener('click', runParkingSearch);
+            parkingCopy.addEventListener('click', async () => {
+                if (!parkingCopyText) return;
+                const ok = await copyText(parkingCopyText);
+                showCopyToast(parkingCopyText, ok);
+            });
+            bar.querySelector('.da-parking').addEventListener('click', () => {
+                parkingDialog.hidden = !parkingDialog.hidden;
+                if (!parkingDialog.hidden) placeParkingDialog();
+            });
+            window.addEventListener('resize', () => { if (!parkingDialog.hidden) placeParkingDialog(); });
+            document.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && !parkingDialog.hidden) parkingDialog.hidden = true;
             });
 
             const result = dialog.querySelector('.dd-result');
@@ -8521,7 +8769,7 @@
             const value = SKINS.includes(skin) ? skin : DEFAULT_SKIN;
 
             root.dataset.skin = value;
-            [DAY_DIALOG_ID, HISTORY_DIALOG_ID, TOAST_ID].forEach(id => {
+            [DAY_DIALOG_ID, HISTORY_DIALOG_ID, PARKING_DIALOG_ID, TOAST_ID].forEach(id => {
                 const node = document.getElementById(id);
 
                 if (node) node.dataset.skin = value;
@@ -8690,7 +8938,7 @@
             /* Окно-«попап» под кнопкой: закрывается кликом снаружи и Esc. Диалог дня — часть панели. */
             document.addEventListener('pointerdown', event => {
                 if (root.dataset.mode !== 'header' || collapsed) return;
-                if (root.contains(event.target) || event.target.closest(`#${CHIP_ID}, #${DAY_DIALOG_ID}, #${HISTORY_DIALOG_ID}`)) return;
+                if (root.contains(event.target) || event.target.closest(`#${CHIP_ID}, #${DAY_DIALOG_ID}, #${HISTORY_DIALOG_ID}, #${PARKING_DIALOG_ID}`)) return;
 
                 setCollapsed(root, true);
             }, true);
@@ -9783,7 +10031,7 @@
             findHallName, formatClock,
             buildDayList, parseDayList, analyzeTomorrow, computePayout,
             validateCollectorPayload, encodeRequest, decodeRequest, shortEquipmentName, bookingCopyLine,
-            moscowDay, dayBounds, moscowParts, shiftDay, calendarDayIso, dealToRecord, recordsOfCategory, recordEquipment, summarizeEquipment, historyDays, buildEquipmentMultiDayText, summarizeEquipmentHistory, analyzeEquipmentMovement, findDuplicateRows, planTomorrowTiles,
+            moscowDay, dayBounds, moscowParts, shiftDay, calendarDayIso, dealToRecord, recordsOfCategory, recordEquipment, summarizeEquipment, historyDays, parkingHoursFromRows, summarizeParkingPeriod, buildEquipmentMultiDayText, summarizeEquipmentHistory, analyzeEquipmentMovement, findDuplicateRows, planTomorrowTiles,
             sanitizeFeatures, exportSettings, parseSettingsImport, FEATURE_KEYS, COLOR_ITEMS,
             money, formatAmount,
             EQUIPMENT, SERVICES, HOURS_BONUSES,

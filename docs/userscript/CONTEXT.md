@@ -3,11 +3,11 @@
 Рабочая память основного скрипта. Читать первым; обновлять после каждой версии.
 Подробности по старым версиям (4.1.5–5.6.6, причины решений) — в `HISTORY.md`, список изменений — таблица в `README.md`.
 
-## Текущее состояние (26.10.2026)
+## Текущее состояние (10.12.2026)
 
-- **Версия на main: 5.6.6** (`@version` в `studio1826.user.js` и `studio1826.meta.js`, `VERSION` в коде, `package.json` совпадают; тест `version-sync`).
+- **Рабочая версия: 5.12.1** (`@version` в `studio1826.user.js` и `studio1826.meta.js`, `VERSION` в коде, `package.json` совпадают; тест `version-sync`). Версия 5.12.0 уже была в `origin/main` при синхронизации 10.12.2026.
   Бэкапы: ветки `backup-vX.Y.Z` (последняя `backup-v5.6.6`) и zip в `~/ClaudeCode/backups/` на Mac Ильи. Releases не создавать: их читает Updater.
-- Файл `studio1826.user.js` — ~8400 строк, один IIFE, `@grant none`, без сборщика и библиотек.
+- Файл `studio1826.user.js` — один IIFE, `@grant none`, без сборщика и библиотек.
 - Проверки GitHub (`.github/workflows/test.yml`): задача `test` (`node --check`, ESLint `no-use-before-define`, `npm test`, 64 теста) и задача `browser`
   (Playwright 1.64.1 только в CI: smoke, ui-header, ui-notes, ui-equipment, ui-layout). Все зелёные на `c7e6b5a`.
 - «Этап 10» из README закрыт полностью. Открыто только: кнопка «Выплата» у пользователей Яндекс Браузера (см. «Открытые задачи»).
@@ -28,7 +28,9 @@ studio1826.user.js
 ├── Данные: SERVICES (id light/bg/cleaning), BONUS_IDS, HOURS_BONUSES, EQUIPMENT (~1869)
 ├── Чистые функции (экспорт для тестов): computePayout (~2050), validateCollectorPayload,
 │   sanitizeFeatures/exportSettings/parseSettingsImport, buildDayList/parseDayList, analyzeTomorrow,
-│   computeTomorrowPlan, dealToRecord/summarizeEquipment/findDuplicateRows, findEquipment …
+│   computeTomorrowPlan, dealToRecord/summarizeEquipment/historyDays/buildEquipmentMultiDayText/
+│   summarizeEquipmentHistory/
+│   analyzeEquipmentMovement/findDuplicateRows, findEquipment …
 ├── startCollector() (~3322) — iframe app.bitrix24.ru: разбор карточек, обводка, стрелки, плашки «ЗАВТРА»,
 │   ⚙ у зала, заметки под «Помещениями», «пульс»; handleRequest() в try/catch
 ├── startMainUI() (~5379) — 1826studio.bitrix24.ru: кнопка «Выплата» в шапке (ensureChip) + окно,
@@ -66,9 +68,13 @@ studio1826.user.js
 - **Диагностика**: без имён и текстов броней. `main.chip {mode, fit, header, anyHeader, menuRight, blockers, menuItems, devicePixelRatio}`,
   `main.iframes` (для iframe без `src` — `form→` адрес формы), `main.overlay`, `main.collectorPulse`, журнал своих ошибок + счётчик чужих.
 
+- **Поиск позиции за период (5.12.0)**: кнопка «Где был прибор за период…» загружает до 62 дней из обоих филиалов, позволяет указать фактическое количество единиц и показывает даты, залы, количество, паузы, пик одновременной загрузки, дефицит, последние точки и предполагаемые передачи. Копируемый отчёт сделан компактным для Telegram: дата в начале строк, короткие переходы и ссылки на брони только в деталях. Передачи — эвристика по времени и количеству, поскольку серийных номеров в CRM нет.
+- **Список на 3 дня (5.12.0)**: кнопка «Оборудование на 3 дня» загружает три дня после открытой даты календаря, фильтрует текущий филиал и копирует даты, залы и позиции в компактном формате без звёздочек. Пустые дни пропускаются.
+- **Парковка по дням (5.12.1)**: кнопка «Парковка по дням…» во вкладке «Обзор» загружает до 62 дней и показывает часы каждый день, включая нули, с общим итогом и разбивкой П/С. Источник — количество товара `Парковка (1 час)` в активных бронях по дате начала сделки; брони без зала тоже учитываются, филиал определяется по суффиксу товарной строки. Не загруженный день помечен отдельно и не входит в сумму. Копирование даёт короткий текст для Telegram. Это часы товара, а не длительность брони.
+
 ## Тесты
 
-- `npm test` — node:test (`tests/*.test.js`: 64 своих + тесты пропусков другого треда, если они лежат в tests/).
+- `npm test` — node:test (`tests/*.test.js`: 125 тестов на 10.12.2026).
 - Браузерные (не в `npm test`, но в CI): `NODE_PATH=<каталог с playwright> CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node tests/<имя>.js`:
   `smoke.js` (основное окно + iframe-сборщик, настройки, пульс, тишина), `ui-header.js` (шапка, узкое место), `ui-notes.js` (заметки),
   `ui-equipment.js`, `ui-layout.js`. Готовый playwright на Mac был в scratchpad прежних сессий; если пропал — `npm install --no-save playwright` во временной папке.
