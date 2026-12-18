@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.14.0 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.14.1 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.14.0
+// @version      5.14.1
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.14.0';
+    const VERSION = '5.14.1';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -318,8 +318,14 @@
                 box-shadow: inset 0 0 0 2px var(--s26-last, #2563eb), 0 8px 22px rgba(0, 0, 0, .3) !important;
             }
             /* Отдельные слои оставляют видимыми фон, полоски и метки оборудования. */
+            @property --s26-balance-angle {
+                syntax: "<angle>";
+                inherits: false;
+                initial-value: 0deg;
+            }
             @keyframes s26-balance-shine {
-                to { background-position: 100% 0; }
+                from { --s26-balance-angle: 0deg; }
+                to { --s26-balance-angle: 360deg; }
             }
             .deal-item-contaner.s26-open-balance::before,
             .deal-item-contaner.s26-open-balance::after {
@@ -339,13 +345,13 @@
             }
             .deal-item-contaner.s26-open-balance::after {
                 padding: var(--s26-line);
-                background: linear-gradient(110deg, var(--s26-balanceEdge), var(--s26-balanceLight) 25%,
-                    var(--s26-balanceEdge) 50%, var(--s26-balanceLight) 75%, var(--s26-balanceEdge)) 0 0 / 200% 100%;
+                background: conic-gradient(from var(--s26-balance-angle, 0deg),
+                    var(--s26-balanceLight), var(--s26-balanceEdge) 75deg 285deg, var(--s26-balanceLight));
                 -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
                 -webkit-mask-composite: xor;
                 mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
                 mask-composite: exclude;
-                animation: s26-balance-shine var(--s26-cycle) linear infinite alternate;
+                animation: s26-balance-shine var(--s26-cycle) linear infinite;
                 animation-play-state: var(--s26-play);
             }
             @media (prefers-reduced-motion: reduce) {
@@ -2770,16 +2776,16 @@
 
     /* Цвета меток: обводка, «Пересменки», последние брони дня. */
     const BALANCE_CONTROLS = [
-        { key: 'balanceWidth', label: 'Толщина обводки', min: 1, max: 6, def: 3 },
-        { key: 'balanceGlow', label: 'Интенсивность свечения', min: 0, max: 20, def: 13 },
-        { key: 'balanceSpeed', label: 'Скорость перелива', min: 0, max: 20, def: 8 }
+        { key: 'balanceWidth', label: 'Толщина обводки', min: 1, max: 6, def: 6 },
+        { key: 'balanceGlow', label: 'Интенсивность свечения', min: 0, max: 20, def: 12 },
+        { key: 'balanceSpeed', label: 'Скорость перелива', min: 0, max: 20, def: 5 }
     ];
 
     const MARK_COLORS = [
-        { id: 'balanceEdge', name: 'Остаток — обводка', color: '#ef3059' },
-        { id: 'balanceInner', name: 'Остаток — внутреннее свечение', color: '#ff1744' },
-        { id: 'balanceOuter', name: 'Остаток — внешнее свечение', color: '#ff0054' },
-        { id: 'balanceLight', name: 'Остаток — блик', color: '#ffcb52' },
+        { id: 'balanceEdge', name: 'Остаток — обводка', color: '#fffc41' },
+        { id: 'balanceInner', name: 'Остаток — внутреннее свечение', color: '#000000' },
+        { id: 'balanceOuter', name: 'Остаток — внешнее свечение', color: '#000000' },
+        { id: 'balanceLight', name: 'Остаток — блик', color: '#d9eb37' },
         /* 5.6.1: обводка по умолчанию красная (Илья); color — прежний цвет по умолчанию, он заменяется на def.
          * 5.6.3: оборудование и рама — #e32400 (набор Ильи). */
         { id: 'kEq', name: 'Обводка: оборудование', color: '#2563eb', def: '#e32400' },
@@ -7177,7 +7183,9 @@
                         el('span', {}, [label]),
                         el('input', { type: 'range', min, max, 'data-balance': key }),
                         el('output')
-                    ]))]);
+                    ])),
+                    el('button', { type: 'button', className: 'st-reset st-balance-reset' }, ['Вернуть стандартное свечение'])
+                ]);
 
             group('Перенос оборудования', REUSE_KEYS.length,
                 REUSE_KEYS.map(featureCheck));
@@ -7521,6 +7529,18 @@
 
                 panel.querySelector('.st-import').value = '';
                 importStatus.textContent = 'Настройки применены.';
+            });
+
+            panel.querySelector('.st-balance-reset').addEventListener('click', () => {
+                const colors = { ...features.colors };
+                for (const id of FEATURE_COLORS.balanceAlert) {
+                    colors[id] = draft[id] = defaultColor(MARK_COLORS.find(mark => mark.id === id));
+                }
+                const values = Object.fromEntries(BALANCE_CONTROLS.map(({ key, def }) => [key, def]));
+                features = sanitizeFeatures({ ...features, ...values, colors });
+                saveFeatures(features);
+                fillControls();
+                requestData();
             });
 
             panel.querySelector('.st-colors-reset').addEventListener('click', () => {
