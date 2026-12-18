@@ -490,3 +490,20 @@ test('findEquipment: Lark M2, софтбокс Profoto 60х90, соты 90 (5.6.
     assert.equal(m.findEquipment('Софтбокс 60х90см - Profoto 2x3ft RFI - 1 шт.').name, 'Софтбокс 60х90см - Profoto 2x3ft RFI');
     assert.equal(m.findEquipment('Соты 90 см - 2 шт.').price, 0);
 });
+
+test('Остаток брони определяется только по правой сумме', () => {
+    for (const price of ['7 500₽ | 0.00₽', '10 ₽ | −0,00 ₽', '10 ₽', '', '10 ₽ | —']) {
+        assert.equal(m.hasOpenBalance(price), false, price);
+    }
+    for (const price of ['0₽ | 0.01₽', '7 500 ₽ | −1 200,00 ₽', '10 ₽ | -10 ₽']) {
+        assert.equal(m.hasOpenBalance(price), true, price);
+    }
+});
+
+test('Обводка остатка сохраняется в резервной копии и проверяет диапазоны', () => {
+    const defaults = m.sanitizeFeatures({ balanceGlow: -1, balanceSpeed: 12, balanceWidth: '2px' }, true);
+    assert.deepEqual([defaults.balanceAlert, defaults.balanceGlow, defaults.balanceSpeed, defaults.balanceWidth], [true, 6, 4, 2]);
+    const settings = m.sanitizeFeatures({ balanceAlert: false, balanceSpeed: 0, balanceGlow: 0,
+        balanceWidth: 4, colors: { balanceEdge: '#112233', balanceLight: '#445566' } });
+    assert.deepEqual(m.parseSettingsImport(m.exportSettings(settings)), settings);
+});

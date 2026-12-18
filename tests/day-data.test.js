@@ -409,6 +409,7 @@ test('sanitizeFeatures: новый пользователь получает т�
 
     assert.deepEqual(fresh.colors, {
         multi: '#fff893', done: '#e0edd4', prepaid: '#94e3fe', checked: '#a3d49b',
+        balanceEdge: '#ef3059', balanceLight: '#ffcb52',
         kEq: '#e32400', kFrame: '#e32400', kBg: '#dc2626', handoff: '#800020', last: '#2563eb',
         arrow: '#e11d48', moveArrow: '#2563eb', tile: '#7c3aed'
     });

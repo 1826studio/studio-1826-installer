@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.12.1 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.13.0 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.12.1
+// @version      5.13.0
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.12.1';
+    const VERSION = '5.13.0';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -316,6 +316,38 @@
             }
             html.s26-hover-focus .deal-item-contaner.s26-last.s26-hovered {
                 box-shadow: inset 0 0 0 2px var(--s26-last, #2563eb), 0 8px 22px rgba(0, 0, 0, .3) !important;
+            }
+            /* Отдельные слои оставляют видимыми фон, полоски и метки оборудования. */
+            @keyframes s26-balance-shine {
+                to { background-position: 100% 0; }
+            }
+            .deal-item-contaner.s26-open-balance::before,
+            .deal-item-contaner.s26-open-balance::after {
+                content: "";
+                position: absolute;
+                inset: 0;
+                pointer-events: none;
+                border-radius: inherit;
+                z-index: 41;
+            }
+            .deal-item-contaner.s26-open-balance::before {
+                box-shadow: inset 0 0 var(--s26-glow) var(--s26-line) var(--s26-balanceEdge),
+                            0 0 var(--s26-glow) var(--s26-balanceEdge);
+                opacity: var(--s26-glow-alpha);
+            }
+            .deal-item-contaner.s26-open-balance::after {
+                padding: var(--s26-line);
+                background: linear-gradient(110deg, var(--s26-balanceEdge), var(--s26-balanceLight) 25%,
+                    var(--s26-balanceEdge) 50%, var(--s26-balanceLight) 75%, var(--s26-balanceEdge)) 0 0 / 200% 100%;
+                -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+                -webkit-mask-composite: xor;
+                mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+                mask-composite: exclude;
+                animation: s26-balance-shine var(--s26-cycle) linear infinite alternate;
+                animation-play-state: var(--s26-play);
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .deal-item-contaner.s26-open-balance::after { animation: none; }
             }
             html.s26-stripes .deal-item-contaner[data-s26-stage="done"] {
                 background-image: repeating-linear-gradient(
@@ -2694,7 +2726,7 @@
     const FEATURE_KEYS = [
         'compactCards', 'reuse', 'fonHighlight', 'copyButton',
         'hoverFocus', 'borders', 'handoff', 'aliases', 'arrows', 'moveArrows', 'stripes', 'notes',
-        'badgeText', 'badgeDark', 'priceLabels', 'centerNames'
+        'badgeText', 'badgeDark', 'priceLabels', 'centerNames', 'balanceAlert'
     ];
 
     /* 5.6.8: ключи, которые у давних пользователей по умолчанию НЕ включаются (не менять вид после обновления). */
@@ -2703,7 +2735,7 @@
     /* 5.6.3: набор Ильи для первого запуска (25.10.2026) — всё включено, кроме полос. */
     const FEATURE_DEFAULTS = {
         compactCards: true, reuse: true, fonHighlight: true, copyButton: true, hoverFocus: true,
-        borders: true, handoff: true, aliases: true, arrows: true, moveArrows: true, stripes: false,
+        borders: true, handoff: true, aliases: true, arrows: true, moveArrows: true, stripes: false, balanceAlert: true,
         notes: true, /* 5.6.5: заметки под «Помещениями» */
         badgeText: false, /* 5.6.8: надписи вместо значков */
         badgeDark: false, /* 5.6.8: тёмные значки */
@@ -2726,7 +2758,15 @@
     const defaultColor = item => item.def || item.color;
 
     /* Цвета меток: обводка, «Пересменки», последние брони дня. */
+    const BALANCE_CONTROLS = [
+        { key: 'balanceWidth', label: 'Толщина обводки', min: 1, max: 5, def: 2 },
+        { key: 'balanceGlow', label: 'Сила свечения', min: 0, max: 10, def: 6 },
+        { key: 'balanceSpeed', label: 'Скорость перелива', min: 0, max: 10, def: 4 }
+    ];
+
     const MARK_COLORS = [
+        { id: 'balanceEdge', name: 'Остаток — обводка и свечение', color: '#ef3059' },
+        { id: 'balanceLight', name: 'Остаток — блик', color: '#ffcb52' },
         /* 5.6.1: обводка по умолчанию красная (Илья); color — прежний цвет по умолчанию, он заменяется на def.
          * 5.6.3: оборудование и рама — #e32400 (набор Ильи). */
         { id: 'kEq', name: 'Обводка: оборудование', color: '#2563eb', def: '#e32400' },
@@ -2774,6 +2814,10 @@
             result[key] = typeof source[key] === 'boolean' ? source[key] : ((legacyDefault && !OPT_IN_KEYS.has(key)) || FEATURE_DEFAULTS[key]);
         });
 
+        BALANCE_CONTROLS.forEach(({ key, min, max, def }) => {
+            const value = source[key];
+            result[key] = Number.isInteger(value) && value >= min && value <= max ? value : def;
+        });
         result.font = cleanFont(source.font);
         /* 5.7.1: размер, насыщенность и начертание имени клиента ('' / 0 — как в Bitrix24). */
         const size = Math.round(Number(source.fontSize));
@@ -2858,6 +2902,12 @@
     }
 
     /* Стадия карточки по её исходному inline-цвету фона. */
+    /* Проверяем цифры справа от | без округления и зависимости от разделителя копеек. */
+    function hasOpenBalance(price) {
+        const match = /^[^|]+₽\s*\|\s*[-−+]?\s*(\d[\d\s.,]*)₽\s*$/.exec(price);
+        return !!match && /[1-9]/.test(match[1]);
+    }
+
     function stageOfCard(card) {
         const match = (card.style.backgroundColor || '')
             .match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
@@ -4339,7 +4389,7 @@
          * Находим самый вложенный элемент, чей текст целиком совпадает с шаблоном: его можно скрыть
          * переключателем, а текст показать в окне «Информация о бронировании».
          */
-        const PRICE_RE = /^\s*-?[\d\s\u00A0.,]+\s*₽\s*\|\s*-?[\d\s\u00A0.,]+\s*₽\s*$/;
+        const PRICE_RE = /^\s*-?[\d\s\u00A0.,]+\s*₽\s*\|\s*[-−+]?[\d\s\u00A0.,]+\s*₽\s*$/;
 
         function findPriceNodes(card) {
             const hits = [];
@@ -5189,6 +5239,9 @@
                 .join('\n');
 
             const vars = ':root { ' +
+                `--s26-line: ${features.balanceWidth}px; --s26-glow: ${features.balanceGlow * 2}px; ` +
+                `--s26-glow-alpha: ${features.balanceGlow / 10}; --s26-cycle: ${10 / (features.balanceSpeed || 1)}s; ` +
+                `--s26-play: ${features.balanceSpeed ? 'running' : 'paused'}; ` +
                 MARK_COLORS.map(mark => `--s26-${mark.id}: ${features.colors[mark.id]};`).join(' ') +
                 ' }';
 
@@ -5214,9 +5267,14 @@
             node.disabled = scriptOff;
         }
 
-        function applyStages(cardList = [...document.querySelectorAll('.deal-item-contaner')].map(card => ({ card }))) {
-            cardList.forEach(({ card }) => {
+        function applyStages(refreshPrices = false) {
+            document.querySelectorAll('.deal-item-contaner').forEach(card => {
                 const stage = stageOfCard(card);
+                const checkBalance = features.balanceAlert && stage === 'done';
+                const prices = refreshPrices || checkBalance ? findPriceNodes(card) : [];
+                if (refreshPrices) prices.forEach(node => node.classList.add('s26-price-label'));
+                card.classList.toggle('s26-open-balance',
+                    checkBalance && prices.some(node => hasOpenBalance(node.textContent)));
 
                 if (stage) {
                     if (card.dataset.s26Stage !== stage) card.dataset.s26Stage = stage;
@@ -5995,7 +6053,6 @@
 
             cardList.forEach(({ card, info }) => {
                 renderBadges(card, info);
-                findPriceNodes(card).forEach(node => node.classList.add('s26-price-label'));
 
                 const oldCopy = card.querySelector('.booking-copy-button');
 
@@ -6028,7 +6085,7 @@
             renderHallEquipment(cardList);
             renderHandoffs(cardList);
             applyMarks(cardList);
-            applyStages(cardList);
+            applyStages(true);
             syncIconColors(cardList);
             renderArrows();
 
@@ -6971,6 +7028,7 @@
                 aliases: 'Подписи оборудования (бум, роллер…)',
                 arrows: 'Стрелки переноса оборудования',
                 moveArrows: '«Завтра» в календаре: плашки и стрелки',
+                balanceAlert: 'Завершённые брони с остатком',
                 stripes: 'Завершённые брони — диагональные полоски',
                 notes: 'Заметки под «Помещениями»',
                 badgeText: 'Надписи вместо значков',
@@ -6991,6 +7049,7 @@
                 hoverFocus: 'При наведении на бронь остальные брони бледнеют, а её стрелки подсвечиваются.',
                 borders: 'Брони с оборудованием, рамой или фоном — в цветной рамке с полосой слева, видно издалека. Цвета — кнопкой 🎨.',
                 handoff: 'Полоска на стыке броней одного зала без перерыва — время пересменки.',
+                balanceAlert: 'Обводка появляется, если аренда завершена и сумма справа от | не равна нулю. Нулевая скорость отключает перелив, нулевая сила — свечение.',
                 stripes: 'Завершённые брони заштрихованы диагональными полосками, чтобы отличать их от предстоящих.',
                 reuse: 'На брони подписывается, какое оборудование не разбирать, потому что оно нужно следующей брони, и откуда оно придёт.',
                 aliases: 'К названиям оборудования добавляются привычные подписи: бум, роллер и т. п.',
@@ -7000,6 +7059,7 @@
             const FEATURE_COLORS = {
                 borders: ['kEq', 'kFrame', 'kBg'],
                 handoff: ['handoff'],
+                balanceAlert: ['balanceEdge', 'balanceLight'],
                 stripes: ['done'],
                 arrows: ['arrow'],
                 moveArrows: ['tile', 'moveArrow']
@@ -7066,7 +7126,7 @@
             /* Карточки брони: визуальное отображение и подсветка. */
             const CARD_DISPLAY_KEYS = [
                 'compactCards', 'centerNames', 'badgeText', 'badgeDark', 'priceLabels', 'fonHighlight', 'copyButton',
-                'hoverFocus', 'borders', 'handoff', 'stripes'
+                'hoverFocus', 'borders', 'handoff', 'stripes', 'balanceAlert'
             ];
 
             /* Перенос оборудования между бронями: связанная группа функций. */
@@ -7087,7 +7147,12 @@
             applySkin(root, root.dataset.skin);
 
             group('Карточки брони', CARD_DISPLAY_KEYS.length,
-                CARD_DISPLAY_KEYS.map(featureCheck));
+                [...CARD_DISPLAY_KEYS.map(featureCheck),
+                    ...BALANCE_CONTROLS.map(({ key, label, min, max }) => el('label', { className: 'st-color' }, [
+                        el('span', {}, [label]),
+                        el('input', { type: 'range', min, max, 'data-balance': key }),
+                        el('output')
+                    ]))]);
 
             group('Перенос оборудования', REUSE_KEYS.length,
                 REUSE_KEYS.map(featureCheck));
@@ -7237,7 +7302,24 @@
 
             THEME.subscribe(syncTheme);
 
+            const balanceInputs = panel.querySelectorAll('[data-balance]');
+            const syncBalance = () => balanceInputs.forEach(input => {
+                input.disabled = !features.balanceAlert;
+                input.value = features[input.dataset.balance];
+                input.nextElementSibling.value = input.value;
+            });
+
+            balanceInputs.forEach(input => {
+                input.addEventListener('input', () => { input.nextElementSibling.value = input.value; });
+                input.addEventListener('change', () => {
+                    features = sanitizeFeatures({ ...features, [input.dataset.balance]: Number(input.value) });
+                    saveFeatures(features);
+                    requestData();
+                });
+            });
+
             function fillControls() {
+                syncBalance();
                 syncTheme();
 
                 panel.querySelectorAll('[data-feature]').forEach(input => {
@@ -7275,6 +7357,7 @@
                         ...features,
                         [input.dataset.feature]: input.checked
                     });
+                    syncBalance();
 
                     saveFeatures(features);
                     requestData();
@@ -10032,7 +10115,7 @@
             buildDayList, parseDayList, analyzeTomorrow, computePayout,
             validateCollectorPayload, encodeRequest, decodeRequest, shortEquipmentName, bookingCopyLine,
             moscowDay, dayBounds, moscowParts, shiftDay, calendarDayIso, dealToRecord, recordsOfCategory, recordEquipment, summarizeEquipment, historyDays, parkingHoursFromRows, summarizeParkingPeriod, buildEquipmentMultiDayText, summarizeEquipmentHistory, analyzeEquipmentMovement, findDuplicateRows, planTomorrowTiles,
-            sanitizeFeatures, exportSettings, parseSettingsImport, FEATURE_KEYS, COLOR_ITEMS,
+            hasOpenBalance, sanitizeFeatures, exportSettings, parseSettingsImport, FEATURE_KEYS, COLOR_ITEMS,
             money, formatAmount,
             EQUIPMENT, SERVICES, HOURS_BONUSES,
             EQUIPMENT_PERCENT, COFFEE_PERCENT, DEFAULT_RATE
