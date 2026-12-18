@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.13.0 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.14.0 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.13.0
+// @version      5.14.0
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.13.0';
+    const VERSION = '5.14.0';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -331,8 +331,10 @@
                 z-index: 41;
             }
             .deal-item-contaner.s26-open-balance::before {
-                box-shadow: inset 0 0 var(--s26-glow) var(--s26-line) var(--s26-balanceEdge),
-                            0 0 var(--s26-glow) var(--s26-balanceEdge);
+                box-shadow: inset 0 0 var(--s26-glow) var(--s26-line) var(--s26-balanceInner),
+                            inset 0 0 var(--s26-core) var(--s26-line) var(--s26-balanceInner),
+                            0 0 var(--s26-core) var(--s26-balanceOuter),
+                            0 0 var(--s26-glow) var(--s26-balanceOuter);
                 opacity: var(--s26-glow-alpha);
             }
             .deal-item-contaner.s26-open-balance::after {
@@ -609,6 +611,15 @@
                 white-space: nowrap;
             }
             #${PANEL_ID} .p-hall.has-price { margin-bottom: 0; padding-bottom: 2px; border-bottom: 0; }
+            #${PANEL_ID} .p-balance {
+                margin: 8px 0;
+                padding: 8px 10px;
+                border-left: 4px solid var(--s26-balanceEdge);
+                background: #f5f5f5;
+                color: #242424;
+                font-weight: 600;
+                white-space: normal;
+            }
             #${PANEL_ID} .p-price {
                 margin-bottom: 10px;
                 padding-bottom: 9px;
@@ -2759,13 +2770,15 @@
 
     /* Цвета меток: обводка, «Пересменки», последние брони дня. */
     const BALANCE_CONTROLS = [
-        { key: 'balanceWidth', label: 'Толщина обводки', min: 1, max: 5, def: 2 },
-        { key: 'balanceGlow', label: 'Сила свечения', min: 0, max: 10, def: 6 },
-        { key: 'balanceSpeed', label: 'Скорость перелива', min: 0, max: 10, def: 4 }
+        { key: 'balanceWidth', label: 'Толщина обводки', min: 1, max: 6, def: 3 },
+        { key: 'balanceGlow', label: 'Интенсивность свечения', min: 0, max: 20, def: 13 },
+        { key: 'balanceSpeed', label: 'Скорость перелива', min: 0, max: 20, def: 8 }
     ];
 
     const MARK_COLORS = [
-        { id: 'balanceEdge', name: 'Остаток — обводка и свечение', color: '#ef3059' },
+        { id: 'balanceEdge', name: 'Остаток — обводка', color: '#ef3059' },
+        { id: 'balanceInner', name: 'Остаток — внутреннее свечение', color: '#ff1744' },
+        { id: 'balanceOuter', name: 'Остаток — внешнее свечение', color: '#ff0054' },
         { id: 'balanceLight', name: 'Остаток — блик', color: '#ffcb52' },
         /* 5.6.1: обводка по умолчанию красная (Илья); color — прежний цвет по умолчанию, он заменяется на def.
          * 5.6.3: оборудование и рама — #e32400 (набор Ильи). */
@@ -5033,6 +5046,12 @@
                 panel.appendChild(el('div', { className: 'p-price', title: 'Сумма | оплачено' }, [price]));
             }
 
+            if (card.classList.contains('s26-open-balance')) {
+                panel.appendChild(el('div', { className: 'p-balance' }, [
+                    'До конца смены нужно вывести бронь в ноль. Если остаток не обнулился, напишите Гоше.'
+                ]));
+            }
+
             /* Количество перед названием: «2 | Avenger C-Stand A2033L» (от 2 шт). */
             const qtyByName = new Map(info.equipmentList.map(entry => [entry.name, entry.qty]));
 
@@ -5239,8 +5258,8 @@
                 .join('\n');
 
             const vars = ':root { ' +
-                `--s26-line: ${features.balanceWidth}px; --s26-glow: ${features.balanceGlow * 2}px; ` +
-                `--s26-glow-alpha: ${features.balanceGlow / 10}; --s26-cycle: ${10 / (features.balanceSpeed || 1)}s; ` +
+                `--s26-line: ${features.balanceWidth}px; --s26-glow: ${features.balanceGlow * 1.4}px; --s26-core: ${features.balanceGlow * 0.6}px; ` +
+                `--s26-glow-alpha: ${Math.min(1, features.balanceGlow / 14)}; --s26-cycle: ${10 / (features.balanceSpeed || 1)}s; ` +
                 `--s26-play: ${features.balanceSpeed ? 'running' : 'paused'}; ` +
                 MARK_COLORS.map(mark => `--s26-${mark.id}: ${features.colors[mark.id]};`).join(' ') +
                 ' }';
@@ -5273,8 +5292,14 @@
                 const checkBalance = features.balanceAlert && stage === 'done';
                 const prices = refreshPrices || checkBalance ? findPriceNodes(card) : [];
                 if (refreshPrices) prices.forEach(node => node.classList.add('s26-price-label'));
-                card.classList.toggle('s26-open-balance',
-                    checkBalance && prices.some(node => hasOpenBalance(node.textContent)));
+                const open = checkBalance && prices.some(node => hasOpenBalance(node.textContent));
+                if (card.classList.contains('s26-open-balance') !== open) {
+                    card.classList.toggle('s26-open-balance', open);
+                    if (hoveredCard === card) {
+                        renderPanel(card);
+                        schedulePosition();
+                    }
+                }
 
                 if (stage) {
                     if (card.dataset.s26Stage !== stage) card.dataset.s26Stage = stage;
@@ -7049,7 +7074,7 @@
                 hoverFocus: 'При наведении на бронь остальные брони бледнеют, а её стрелки подсвечиваются.',
                 borders: 'Брони с оборудованием, рамой или фоном — в цветной рамке с полосой слева, видно издалека. Цвета — кнопкой 🎨.',
                 handoff: 'Полоска на стыке броней одного зала без перерыва — время пересменки.',
-                balanceAlert: 'Обводка появляется, если аренда завершена и сумма справа от | не равна нулю. Нулевая скорость отключает перелив, нулевая сила — свечение.',
+                balanceAlert: 'Обводка появляется, если аренда завершена и сумма справа от | не равна нулю. Нулевая скорость отключает перелив, нулевая интенсивность — свечение. Кнопка 🎨 открывает цвета рамки, блика и обоих свечений.',
                 stripes: 'Завершённые брони заштрихованы диагональными полосками, чтобы отличать их от предстоящих.',
                 reuse: 'На брони подписывается, какое оборудование не разбирать, потому что оно нужно следующей брони, и откуда оно придёт.',
                 aliases: 'К названиям оборудования добавляются привычные подписи: бум, роллер и т. п.',
@@ -7059,7 +7084,7 @@
             const FEATURE_COLORS = {
                 borders: ['kEq', 'kFrame', 'kBg'],
                 handoff: ['handoff'],
-                balanceAlert: ['balanceEdge', 'balanceLight'],
+                balanceAlert: ['balanceEdge', 'balanceLight', 'balanceInner', 'balanceOuter'],
                 stripes: ['done'],
                 arrows: ['arrow'],
                 moveArrows: ['tile', 'moveArrow']

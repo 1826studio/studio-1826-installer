@@ -501,8 +501,13 @@ test('Остаток брони определяется только по пр�
 });
 
 test('Обводка остатка сохраняется в резервной копии и проверяет диапазоны', () => {
-    const defaults = m.sanitizeFeatures({ balanceGlow: -1, balanceSpeed: 12, balanceWidth: '2px' }, true);
-    assert.deepEqual([defaults.balanceAlert, defaults.balanceGlow, defaults.balanceSpeed, defaults.balanceWidth], [true, 6, 4, 2]);
+    const defaults = m.sanitizeFeatures({ balanceGlow: -1, balanceSpeed: 21, balanceWidth: '2px' }, true);
+    assert.deepEqual([defaults.balanceAlert, defaults.balanceGlow, defaults.balanceSpeed, defaults.balanceWidth], [true, 13, 8, 3]);
+    const max = m.sanitizeFeatures({ balanceGlow: 20, balanceSpeed: 20, balanceWidth: 6,
+        colors: { balanceInner: '#112233', balanceOuter: '#445566' } });
+    const copy = m.parseSettingsImport(m.exportSettings(max));
+    assert.deepEqual([copy.balanceGlow, copy.balanceSpeed, copy.balanceWidth], [20, 20, 6]);
+    assert.deepEqual([copy.colors.balanceInner, copy.colors.balanceOuter], ['#112233', '#445566']);
     const settings = m.sanitizeFeatures({ balanceAlert: false, balanceSpeed: 0, balanceGlow: 0,
         balanceWidth: 4, colors: { balanceEdge: '#112233', balanceLight: '#445566' } });
     assert.deepEqual(m.parseSettingsImport(m.exportSettings(settings)), settings);
