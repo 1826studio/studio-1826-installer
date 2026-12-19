@@ -125,6 +125,28 @@ const { chromium } = require('playwright');
     await dialog.getByText('Обновить сверку', { exact: true }).click();
     await dialog.getByText('Парковка синхронизирована', { exact: true }).waitFor();
     assert.equal(await dialog.getByText('Парковка синхронизирована', { exact: true }).isEnabled(), false);
+    // Ошибка чтения товаров не затрагивает расчёт. Детали CRM не попадают в отчёт.
+    await page.evaluate(() => {
+      const call = BX.rest.callMethod;
+      BX.rest.callMethod = (method, params, cb) => {
+        if (method !== 'crm.deal.productrows.get') return call(method, params, cb);
+        BX.rest.callMethod = call;
+        cb({ error: () => ({ error_description: 'SECRET_CLIENT А123ВС 777' }) });
+      };
+    });
+    await dialog.getByText('Обновить сверку', { exact: true }).click();
+    await dialog.getByText('Не удалось получить товары брони.').waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /SECRET_CLIENT/);
+    const download = page.waitForEvent('download');
+    await dialog.getByText('Скачать диагностику').click();
+    const raw = fs.readFileSync(await (await download).path(), 'utf8');
+    assert.equal(JSON.parse(raw).operation, 'products_read');
+    assert.equal(JSON.parse(raw).code, 'bitrix_error');
+    assert.doesNotMatch(raw, /SECRET_CLIENT|ВС 777|TEST_ONLY|comment|https:/i);
+    await dialog.getByText('Обновить сверку', { exact: true }).click();
+    await dialog.getByText('Парковка синхронизирована', { exact: true }).waitFor();
+    assert.equal(await dialog.locator('.s1826-diagnostic').count(), 0);
+    assert.equal(crmCalls.filter(c => c.method === 'crm.item.productrow.add').length, 1);
     await dialog.getByText('Скопировать для чата').click();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     assert.equal(await dialog.locator('.s1826p-copy-notice').textContent(), '✓ Скопировано\n' + copied);

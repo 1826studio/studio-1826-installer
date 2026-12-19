@@ -46,6 +46,23 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     const page = await context.newPage();
     await page.goto('https://1826studio.bitrix24.ru/?IM_DIALOG=chat1');
     await page.addScriptTag({ content: source });
+    await page.evaluate(() => {
+      const rest = BX.rest.callMethod;
+      let fail = true;
+      BX.rest.callMethod = (method, params, cb) => {
+        if (method !== 'imopenlines.dialog.get') return rest(method, params, cb);
+        if (fail) { fail = false; return cb({ error: () => 'SECRET_CONTACT' }); }
+        cb({ data: () => ({ entity_data_2: 'CONTACT|1' }) });
+      };
+    });
+    await page.getByText('📅 Брони клиента').click();
+    const bookings = page.locator('#s1826p-bk');
+    await bookings.getByText('Скачать диагностику').waitFor();
+    assert.doesNotMatch(await bookings.innerText(), /SECRET_CONTACT|Bitrix/);
+    await bookings.locator('[data-f="reload"]').click();
+    await bookings.locator('.card').waitFor();
+    assert.equal(await bookings.locator('.s1826-diagnostic').count(), 0);
+    await bookings.locator('.close').click();
     await page.getByText('🎫 Оформить пропуск').click();
     const ui = page.locator('#s1826p-bx');
     await ui.locator('.from').fill('2027-01-03');

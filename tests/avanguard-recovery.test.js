@@ -35,7 +35,7 @@ test('обрыв POST обновляет вкладку, останавлива�
 test('после двух обновлений за две минуты прекращает автоматические попытки', async () => {
   const session = new Map([['s1826-reloads', JSON.stringify([Date.now() - 1000, Date.now() - 500])]]);
   const w = worker({ session });
-  await assert.rejects(w.run(), /Автообновление не помогло/);
+  await assert.rejects(w.run(), /Не удалось восстановить связь/);
   assert.equal(w.counts().reloads, 0);
 });
 test('успешный запрос не обновляет страницу', async () => {

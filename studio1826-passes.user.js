@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.9 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.10 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.9
+// @version      1.16.10
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.9';
+  const VERSION = '1.16.10';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -734,7 +734,7 @@
     const saved = await rest('crm.deal.productrows.get', { id: dealId });
     const after = parkingReconciliation(saved, report);
     if (after.bookedHours !== plan.bookedHours + plan.deltaHours || Math.abs(after.bookedAmount - plan.bookedAmount - plan.deltaAmount) > .01) {
-      throw new Error('Не удалось подтвердить результат записи. Проверьте товары брони; автоматически повторять запись не нужно');
+      throw new Error('Не удалось подтвердить результат записи.');
     }
     return { products: saved, plan: after, added: plan.deltaHours };
   }
@@ -957,6 +957,66 @@
 
   // В Safari таймеры фоновой вкладки могут остановиться посреди проверки.
   const safari = /Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Android|CriOS|Edg\//.test(navigator.userAgent);
+  // Номер обмена меняется только при несовместимых изменениях заданий или ответов.
+  // В 1.16.6–9 формат тот же, но в сигнале ещё нет protocol.
+  const AV_PROTOCOL = 1;
+  function compatiblePeer(peer) {
+    return peer.protocol === undefined
+      ? /^(?:1\.16\.[6-9])$/.test(peer.version) || peer.version === VERSION
+      : peer.protocol === AV_PROTOCOL;
+  }
+
+  // Только технические признаки. Не сохраняем job, URL, тексты ошибок и статусов:
+  // они могут содержать имена, номера машин и сведения о бронировании.
+  const diagnostics = new WeakMap();
+  const diagnosticCodes = new Set([
+    'login', 'server', 'connection', 'storage', 'verification_failed', 'incompatible', 'worker_failed',
+    'start_timeout', 'response_timeout', 'unconfirmed', 'create_failed', 'check_failed', 'parking_failed',
+    'products_unconfirmed', 'lookup_failed', 'bitrix_error', 'bitrix_timeout', 'comment_unconfirmed'
+  ]);
+  function beginDiagnostic(panel, operation) {
+    panel.querySelector('.s1826-diagnostic')?.remove();
+    const trace = { operation, started: Date.now(), phase: 'start' };
+    diagnostics.set(panel, trace);
+    return trace;
+  }
+
+  function offerDiagnostic(panel, code) {
+    if (!panel.isConnected) return;
+    panel.querySelector('.s1826-diagnostic')?.remove();
+    const trace = diagnostics.get(panel);
+    const now = Date.now();
+    const report = JSON.stringify({
+      time: new Date(now).toISOString(), code: diagnosticCodes.has(code) ? code : 'unknown',
+      operation: trace?.operation, phase: trace?.phase,
+      elapsedMs: trace ? now - trace.started : undefined,
+      browser: safari ? 'Safari' : /Chrome\//.test(navigator.userAgent) ? 'Chromium' : 'Other',
+      online: navigator.onLine, site: location.hostname === 'my.avanguard.pro' ? 'Avanguard' : 'Bitrix',
+      version: VERSION, protocol: AV_PROTOCOL, peerVersion: trace?.peerVersion,
+      peerProtocol: trace?.peerProtocol, tab: trace?.tab, acknowledged: trace?.acknowledged
+    }, null, 2);
+    const box = document.createElement('div');
+    box.className = 's1826-diagnostic';
+    box.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:13px';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 's-textbtn s1826p-btn';
+    button.textContent = 'Скачать диагностику';
+    button.onclick = () => {
+      const link = document.createElement('a');
+      link.download = 'studio1826-diagnostic-' + now + '.json';
+      link.href = URL.createObjectURL(new Blob([report], { type: 'application/json' }));
+      box.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    };
+    box.append(button, 'Отправьте файл Илье.');
+    const anchor = panel.querySelector('.summary, [role="status"]');
+    if (anchor) anchor.after(box);
+    else panel.append(box);
+  }
+
   async function openBackgroundTab(url, foreground = false) {
     if (foreground) {
       // Обычное окно, открытое скриптом, Safari разрешает закрыть с обеих сторон.
@@ -1061,8 +1121,8 @@
     panel.id = id;
     Object.assign(panel.style, position.panel);
     panel.innerHTML = `
-      <h3><span>Оформить пропуск · v${VERSION}</span><button class="close" title="Свернуть">✕</button></h3>
-      <div class="hint">ФИО — по одному на строку. Номер машины (Е334ав34) — в той же строке или отдельной: без ФИО пропуск будет на «Машина».</div>
+      <h3><span>Оформить пропуск</span><button class="close" title="Свернуть">✕</button></h3>
+      <div class="hint">По одному гостю на строку. Госномер с регионом можно указать рядом с ФИО или отдельно.</div>
       <textarea placeholder="Воронцова Лилия Эдуардовна&#10;Хван Валерия Алексеевна"></textarea>
       ${single ? `
       <div class="row days">
@@ -1077,7 +1137,7 @@
       <div class="hint summary"></div>
       <button class="main start" disabled>Оформить</button>
       <ol class="status"></ol>
-      <div class="hint footer">Studio 1826 · пропуска · ${VERSION}</div>
+      <div class="footer" hidden></div>
     `;
     document.body.append(...[toggle, panel].filter(Boolean));
 
@@ -1124,7 +1184,7 @@
     ui.openAt = (anchor, selected = '') => {
       if (!ui.running) {
         if (ui.chat !== undefined && ui.chat !== dialogKey()) {
-          ui.setBatch?.(null); ui.area.value = ''; ui.status.replaceChildren(); ui.meter.hidden = true; ui.refresh();
+          ui.setBatch?.(null); panel.querySelector('.s1826-diagnostic')?.remove(); ui.area.value = ''; ui.status.replaceChildren(); ui.meter.hidden = true; ui.refresh();
         }
         ui.chat = dialogKey(); ui.anchor = anchor;
         ui.resetTarget?.();
@@ -1174,6 +1234,7 @@
       ui.refresh();
     }));
     ui.area.addEventListener('input', ui.refresh);
+    ui.area.addEventListener('input', () => panel.querySelector('.s1826-diagnostic')?.remove());
     ui.from.addEventListener('change', ui.refresh);
     ui.to.addEventListener('change', ui.refresh);
 
@@ -1237,9 +1298,10 @@
     ui.meter = document.createElement('progress'); ui.meter.hidden = true;
     ui.summary.after(ui.meter);
     ui.history = document.createElement('details');
-    ui.history.innerHTML = '<summary>Последние действия в этой вкладке</summary><ol></ol>';
-    ui.history.className = 'hint'; ui.footer.before(ui.history);
+    ui.history.innerHTML = '<summary>Последние действия</summary><ol></ol>';
+    ui.history.hidden = true; ui.history.className = 'hint'; ui.footer.before(ui.history);
     ui.log = message => {
+      ui.history.hidden = false;
       const item = document.createElement('li');
       item.textContent = new Date().toLocaleTimeString('ru-RU') + ' · ' + message;
       const list = ui.history.querySelector('ol'); list.prepend(item);
@@ -1290,7 +1352,7 @@
     if (job && readSession(JOB_KEY) === job.id) {
       const prev = await store.get(`result:${job.id}`, {});
       if (!prev.done) await store.set(`result:${job.id}`, { ...prev, done: avWriteAttempted,
-        at: now, stage: `Связь прервалась: ${reason}. Перезагружаю Авангард (${history.length + 1}/2)…`,
+        at: now, stage: 'Перезагружаю Авангард…',
         ...(avWriteAttempted ? { verify: true, error: 'Авангард обновляется. Оформление остановлено: проверьте список перед повтором, результат последней записи может быть неизвестен.' } : {}) });
     }
     // Даём окну Bitrix прочитать статус до обновления страницы.
@@ -1303,7 +1365,9 @@
       // Не держим Web Lock, если фоновая вкладка задержала перезагрузку.
       throw Object.assign(new Error('Перезагружаю Авангард…'), { reloading: true });
     }
-    throw new Error(`${message}. Автообновление не помогло — проверьте вход или соединение`);
+    throw Object.assign(new Error('Не удалось восстановить связь. Проверьте вход в Авангард.'), {
+      issue: /сесси|вход/i.test(message) ? 'login' : /кодом 5/.test(message) ? 'server' : 'connection'
+    });
   }
 
   async function api(path, { method = 'GET', body } = {}) {
@@ -1436,6 +1500,7 @@
     if (existingBusy || avReloading || !onGuestsPage() || !accessToken()) return;
     const job = await store.get('job', null);
     if (!job || job.taken || job.target !== 'existing' || Date.now() - (job.createdAt || 0) > 30000) return;
+    if (job.protocol !== undefined && job.protocol !== AV_PROTOCOL) return;
     if ((await store.get(`result:${job.id}`, {})).done) return;
     await store.set('job', { ...job, taken: true, takenBy: AV_TAB_ID });
     await sleep(250);
@@ -1447,7 +1512,7 @@
     const title = document.title;
     const save = (r) => avReloading ? undefined : store.set(`result:${job.id}`, r);
     try {
-      await save({ done: false, started: true, results: {}, stage: 'Авангард: работаю в открытой вкладке' });
+      await save({ done: false, started: true, results: {}, stage: 'Проверяю данные…' });
       if (job.kind === 'daily-passes') { await save({ done: true, ...await runDayPassJob(job, save) }); return; }
       if (job.kind === 'parking') { await save({ done: true, ...await calculateParking(job) }); return; }
       const problem = await checkAvanguard(job.from);
@@ -1456,7 +1521,7 @@
       const out = await runBatch(job.names, job.from, (r) => save({ done: false, ...r }), () => false, {});
       await save({ done: true, ...out });
     } catch (e) {
-      await save({ done: true, results: {}, error: `Авангард: ${e && e.message ? e.message : e}` });
+      await save({ done: true, results: {}, error: e.message, issue: e.issue, busy: e.busy });
     } finally {
       document.title = title;
       existingBusy = false;
@@ -1490,7 +1555,8 @@
 
     // Вкладка, открытая из Bitrix с заданием
     {
-      const job = await store.get('job', null);
+      const pending = await store.get('job', null);
+      const job = pending?.protocol === undefined || pending.protocol === AV_PROTOCOL ? pending : null;
       // Адрес с #s1826-job мог потеряться при загрузке: тогда берём свежее ничьё задание, если вкладка фоновая
       const fresh = job && !job.taken && !job.requireMarker && Date.now() - (job.createdAt || 0) < 45000 && document.hidden;
       // Сайт на секунду уходит на /login и теряет хвост адреса; если мы сами перезагрузили вкладку — продолжаем своё задание
@@ -1515,7 +1581,7 @@
         };
         if (!resumed) {
           await store.set('job', { ...job, taken: true });
-          await save({ done: false, started: true, results: {}, stage: 'Авангард открылся, жду вход' });
+          await save({ done: false, started: true, results: {}, stage: 'Проверяю вход…' });
           writeSession(JOB_KEY, job.id);
         }
         // Хвост адреса с заданием убираем только на странице посетителей: на /login это ломает возврат роутера сайта
@@ -1536,7 +1602,7 @@
         }, 16000, 300);
         if (!ready) {
           if (await recoverAvanguard('Не загрузился список посетителей')) return;
-          await save({ ...prev, done: true, error: `Авангард не открыл список посетителей (вкладка на ${location.pathname}) — войдите в Авангард и попробуйте снова` });
+          await save({ ...prev, done: true, error: 'Войдите в Авангард и откройте «Посетители».', issue: 'login' });
           return;
         }
         rememberUrl();
@@ -1545,7 +1611,7 @@
           try {
             const result = job.kind === 'daily-passes' ? await runDayPassJob(job, save) : await calculateParking(job);
             await save({ done: true, ...result });
-          } catch (e) { await save({ done: true, error: e.message }); }
+          } catch (e) { await save({ done: true, error: e.message, issue: e.issue, busy: e.busy }); }
           if (job.target !== 'existing') return;
         } else {
           const problem = await checkAvanguard(job.from);
@@ -1572,7 +1638,7 @@
     sync();
     setInterval(sync, 1000);
     startParkingColumn();
-    const beat = () => { if (onGuestsPage() && accessToken()) store.set('av-alive', { id: AV_TAB_ID, version: VERSION, t: Date.now() }); };
+    const beat = () => { if (onGuestsPage() && accessToken()) store.set('av-alive', { id: AV_TAB_ID, version: VERSION, protocol: AV_PROTOCOL, t: Date.now() }); };
     beat();
     setInterval(beat, 2000);
     let polling = false;
@@ -1606,7 +1672,7 @@
     btn.type = 'button';
     btn.id = 's1826p-av-btn';
     btn.className = native.className;
-    btn.title = `Оформить пропуска списком (v${VERSION})`;
+    btn.title = 'Оформить пропуска списком';
     btn.textContent = '🎫 Пропуска списком';
     const selected = keepSelection(btn);
     btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); ui.openBelow(btn, selected()); });
@@ -2237,7 +2303,7 @@
     if (job.action !== 'create' || !navigator.locks) return run();
     await loading('Проверяю, свободно ли оформление на эту дату…');
     return navigator.locks.request(`s1826-passes-${accountId()}-${job.from}`, { ifAvailable: true }, lock => {
-      if (!lock) throw new Error('В другой вкладке Авангарда уже идёт оформление на эту дату. Проверьте её перед повтором.');
+      if (!lock) throw Object.assign(new Error('В другой вкладке Авангарда уже идёт оформление на эту дату. Проверьте её перед повтором.'), { busy: true });
       return run();
     });
   }
@@ -2263,19 +2329,20 @@
       const current = await store.get('job', null);
       if (current && !(await store.get(`result:${current.id}`, {})).done &&
           Date.now() - Math.max(current.createdAt, await store.get(`active:${current.id}`, 0)) < 120000) {
-        throw new Error('Авангард выполняет предыдущее задание. Дождитесь завершения.');
+        throw Object.assign(new Error('Авангард выполняет предыдущее задание. Дождитесь завершения.'), { busy: true });
       }
       await store.set('job', job);
-      if ((await store.get('job', null))?.id !== job.id) throw new Error('Не удалось передать задание. Проверьте доступ скрипта к хранилищу.');
+      if ((await store.get('job', null))?.id !== job.id) throw Object.assign(new Error('Не удалось передать задание в Авангард.'), { issue: 'storage' });
     };
     if (!navigator.locks) return claim();
     return navigator.locks.request('s1826-dispatch', { ifAvailable: true }, lock => {
-      if (!lock) throw new Error('Другая вкладка Bitrix передаёт задание. Дождитесь завершения.');
+      if (!lock) throw Object.assign(new Error('Дождитесь завершения задания в другой вкладке Битрикса.'), { busy: true });
       return claim();
     });
   }
 
   async function dispatchJob(payload, progress, dialog) {
+    beginDiagnostic(dialog, payload.kind === 'parking' ? 'parking' : payload.action === 'create' ? 'create' : 'check');
     try { return await dispatchOnce(payload, progress, dialog); }
     catch (error) {
       if (!error.verify) throw error;
@@ -2285,7 +2352,7 @@
         scan = await dispatchOnce({ ...payload, action: 'check', verifyOnly: true },
           text => progress('Повторная сверка без отправки · ' + text), dialog);
       } catch {
-        throw new Error('Не удалось проверить результат в Авангарде. Пропуска могли сохраниться. Повторной отправки не было.');
+        throw Object.assign(new Error('Проверьте пропуска в Авангарде перед повтором. Часть могла сохраниться.'), { issue: 'verification_failed' });
       }
       const created = new Set(error.verify.filter(r => r.status === 'created').map(r => r.label));
       const results = scan.results.map(row => {
@@ -2298,18 +2365,30 @@
 
   async function dispatchOnce(payload, progress, dialog) {
     const started = Date.now();
-    const job = { ...payload, id: payload.kind + '-' + started.toString(36) + Math.random().toString(36).slice(2, 7), createdAt: started, target: 'existing' };
+    const trace = diagnostics.get(dialog);
+    trace.phase = payload.verifyOnly ? 'verify' : 'connect';
+    const job = { ...payload, protocol: AV_PROTOCOL, id: payload.kind + '-' + started.toString(36) + Math.random().toString(36).slice(2, 7), createdAt: started, target: 'existing' };
     const key = `result:${job.id}`;
     const lease = `active:${job.id}`;
     const existingOnly = safari && job.kind === 'parking';
     const foreground = safari && (job.action === 'create' || job.verifyOnly);
     if (foreground) { job.target = 'new'; job.requireMarker = true; }
     const alive = foreground ? null : await store.get('av-alive', null);
-    const fallback = alive && started - alive.t < TAB_ALIVE_MS ? 4500 : 1600;
-    if (alive && started - alive.t < TAB_ALIVE_MS && alive.version !== VERSION)
-      throw new Error('Вкладки используют разные версии «Пропусков». Обновите скрипт и перезагрузите Bitrix и Авангард.');
-    progress(foreground ? 'Открываю временную вкладку Авангарда в Safari…' : fallback === 4500 ? 'Авангард на связи. Передаю задание…' : 'Проверяю доступность вкладки Авангарда…');
+    const recent = alive && started - alive.t < TAB_ALIVE_MS;
+    const fallback = recent ? 4500 : 1600;
+    trace.tab = foreground ? 'temporary' : 'existing';
+    trace.acknowledged = false;
+    if (recent) {
+      trace.peerVersion = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(alive.version) ? String(alive.version) : null;
+      trace.peerProtocol = Number.isSafeInteger(alive.protocol) ? alive.protocol : null;
+      if (!compatiblePeer(alive)) {
+        throw Object.assign(new Error('Обновите страницу «Посетители» в Авангарде и повторите попытку.'), { issue: 'incompatible' });
+      }
+    }
+    progress(foreground ? 'Открываю Авангард…' : 'Подключаюсь к Авангарду…');
+    trace.phase = 'reserve';
     await reserveJob(job);
+    trace.phase = 'waiting';
     const stop = job.action === 'create' ? document.createElement('button') : null;
     if (stop) {
       stop.type = 'button'; stop.className = 's-textbtn'; stop.textContent = 'Остановить после текущего';
@@ -2335,11 +2414,18 @@
       while (Date.now() - started < 20 * 60000) {
         if (dialog.tagName === 'DIALOG' ? !dialog.open : !dialog.isConnected) throw new Error('Сверка закрыта');
         const result = await store.get(key, {});
+        if (result.stage || result.done) {
+          trace.acknowledged = true;
+          trace.phase = job.verifyOnly ? 'verify' : 'processing';
+        }
         if (result.done) {
           finished = true;
           if (result.error) {
             progress(result.error, result);
             const error = new Error(result.error);
+            error.busy = result.busy === true;
+            error.input = result.error === 'Эта дата ещё не наступила';
+            error.issue = ['login', 'server', 'connection'].includes(result.issue) ? result.issue : 'worker_failed';
             if (job.action === 'create' && result.verify) error.verify = Array.isArray(result.results) ? result.results : [];
             throw error;
           }
@@ -2353,7 +2439,7 @@
         }
         if (!warned && (!existingOnly || lastStage) && now - lastChange > 6500) {
           warned = true;
-          progress(`${lastStage || 'Жду запуска Авангарда'} Откройте вкладку Авангарда, если браузер приостановил её в фоне.`, result);
+          progress('Жду ответ. Перейдите во вкладку Авангарда.', result);
         }
         // Safari может закрыть окно раньше, чем менеджер передаст последний ответ.
         if (foreground && tab?.closed && !closedAt) closedAt = now;
@@ -2362,18 +2448,15 @@
             await store.set(`stop:${job.id}`, true);
             throw Object.assign(new Error('Авангард перестал отвечать'), { verify: Array.isArray(result.results) ? result.results : [] });
           }
-          if (existingOnly && !lastStage) throw new Error('Вкладка Авангарда не ответила. Откройте «Посетители» в Safari и повторите расчёт.');
-          if (job.kind === 'parking' && lastStage) {
-            throw new Error('Расчёт остановлен. Последний этап — ' + lastStage +
-              ' При повторе оставьте вкладку Авангарда активной до завершения расчёта.');
-          }
-          throw new Error(lastStage ? 'Авангард перестал отвечать. Проверьте вход.' :
-            'Авангард не подтвердил запуск. Проверьте доступ скрипта к сайту и вход в аккаунт.');
+          throw Object.assign(new Error(lastStage
+            ? 'Связь прервалась. Проверьте вход в Авангард.'
+            : 'Откройте «Посетители» в Авангарде и повторите попытку.'),
+          { issue: lastStage ? 'response_timeout' : 'start_timeout' });
         }
         if (now - beat >= 5000) { await store.set(lease, now); beat = now; }
         if (existingOnly && !opened && !lastStage && now - started > 2000) {
           opened = true;
-          progress('Перейдите на вкладку Авангарда → «Посетители». Если вкладки нет, откройте её по ссылке ниже. Расчёт продолжится автоматически.');
+          progress('Откройте «Посетители» в Авангарде. Расчёт продолжится сам.');
           const link = document.createElement('a');
           link.href = DEFAULT_GUESTS_URL;
           link.target = '_blank';
@@ -2387,7 +2470,8 @@
           const pending = await store.get('job', null);
           if (pending?.id !== job.id) throw new Error('Задание изменилось. Повторите сверку.');
           if (!pending.taken) {
-            progress('Открываю фоновую вкладку Авангарда…');
+            trace.tab = 'temporary';
+            progress('Открываю Авангард…');
             await store.set('job', { ...job, target: 'new', createdAt: now });
             tab = await openBackgroundTab(`${DEFAULT_GUESTS_URL}#s1826-job=${job.id}`);
           }
@@ -2428,6 +2512,7 @@
     body.append(status, meter, list, issues); dialog.append(head, body, footer);
     dialog.dataset.skin = document.getElementById('studio1826-widget-v3')?.dataset.skin || 'light';
     document.body.append(dialog); dialog.showModal();
+    beginDiagnostic(dialog, 'bookings');
     let busy = true;
     dialog.addEventListener('close', () => { if (!busy) { dialog.remove(); dailyPassBusy = false; } });
     let wait = showWait(status, 'Читаю брони. Пропуска пока не оформляются…');
@@ -2503,11 +2588,20 @@
           const failed = out.results.filter(r => r.status === 'error');
           status.textContent = out.verified ? `Повторная сверка без отправки. Подтверждено ${added + skipped} из ${labels.length}. Без подтверждения ${failed.length}.` : `Оформлено: ${added}. Уже были: ${existing + skipped}. Ошибок: ${failed.length}. Не обработано: ${labels.length - out.results.length}. Не выбрано: ${missing.length - labels.length}.`;
           list.replaceChildren(...out.results.map(r => make('div', 'daily-pass-line', `${r.label} — ${r.status === 'created' ? 'оформлен' : r.status === 'existing' ? 'уже был' : r.error}`)));
+          if (failed.length) offerDiagnostic(dialog, 'unconfirmed');
           create.textContent = out.stopped ? 'Остановлено по вашему запросу' : 'Сверка завершена';
-        } catch (e) { status.textContent = e.message; create.textContent = 'Оформление остановлено'; }
+        } catch (e) {
+          status.textContent = e.message;
+          create.textContent = 'Оформление остановлено';
+          if (!e.busy) offerDiagnostic(dialog, e.issue || 'create_failed');
+        }
         finally { wait.stop(); protectWrite(dialog, false); busy = false; if (!dialog.open) { dialog.remove(); dailyPassBusy = false; } }
       };
-    } catch (e) { status.textContent = `Сверка не выполнена: ${e.message}`; }
+    } catch (e) {
+      status.textContent = e.message;
+      create.remove();
+      if (dialog.open && !e.busy) offerDiagnostic(dialog, e.issue || 'check_failed');
+    }
     finally { wait.stop(); busy = false; if (!dialog.open) { dialog.remove(); dailyPassBusy = false; } }
   }
 
@@ -2620,7 +2714,8 @@
     const link = make('a', 's-muted', 'Открыть бронь'); link.target = '_blank'; link.rel = 'noopener'; link.hidden = true;
     actions.append(refresh, sync); section.append(title, select, summary, link, actions);
     dialog.querySelector('.parking-results').append(section);
-    const lookup = showWait(summary, 'Ищу бронирование. Товары пока не меняются…');
+    beginDiagnostic(section, 'booking_lookup');
+    const lookup = showWait(summary, 'Ищу бронирование…');
     let products = null, selectedId = '', loading = false, writeUncertain = false;
     const render = (rows, message = '') => {
       const plan = parkingReconciliation(rows, report);
@@ -2635,6 +2730,7 @@
     const read = async () => {
       const id = select.value;
       if (loading || !id) return;
+      beginDiagnostic(section, 'products_read');
       const wait = showWait(summary, `Читаю товары брони №${id}…`);
       loading = true; sync.disabled = true; refresh.disabled = true; select.disabled = true;
       try {
@@ -2643,7 +2739,11 @@
         products = await bitrixRest('crm.deal.productrows.get', { id }); selectedId = id;
         link.href = `/crm/deal/details/${id}/`; link.hidden = false;
         render(products);
-      } catch (e) { products = null; selectedId = ''; summary.textContent = e.message; }
+      } catch (e) {
+        products = null; selectedId = '';
+        summary.textContent = e.issue ? 'Не удалось получить товары брони.' : e.message;
+        if (e.issue) offerDiagnostic(section, e.issue);
+      }
       finally { wait.stop(); loading = false; refresh.disabled = false; select.disabled = false; if (products) render(products); }
     };
     refresh.onclick = read;
@@ -2656,6 +2756,7 @@
         loading = false; sync.disabled = false; refresh.disabled = false; select.disabled = false; return;
       }
       protectWrite(dialog, true);
+      beginDiagnostic(section, 'products_write');
       const wait = showWait(summary, `Проверяю товары и добавляю часы в бронь №${id}…`);
       try {
         const execute = () => addMissingParking(bitrixRest, id, request, report, products);
@@ -2664,7 +2765,8 @@
         render(products, result.added ? `Добавлено ${result.added} ч · ${result.added * 150} ₽.` : 'Недостающих часов нет.');
       } catch (e) {
         writeUncertain = true;
-        summary.textContent = `${e.message}. Проверьте товары и откройте расчёт заново перед повторной записью.`;
+        summary.textContent = (e.issue ? 'Битрикс не подтвердил результат.' : e.message) + ' Проверьте товары перед повтором.';
+        offerDiagnostic(section, e.issue || 'products_unconfirmed');
       } finally { wait.stop(); protectWrite(dialog, false); loading = false; refresh.disabled = false; select.disabled = false; }
     };
     try {
@@ -2691,7 +2793,11 @@
       }
       if (matches.length === 1) { select.value = String(matches[0].ID); await read(); }
       else summary.textContent = matches.length ? 'Несколько броней с такими номерами. Выберите нужную.' : 'Бронирование с такими номерами на выбранную дату не найдено.';
-    } catch (e) { lookup.stop(); summary.textContent = `Сверка недоступна: ${e.message}`; }
+    } catch (e) {
+      lookup.stop();
+      summary.textContent = e.issue ? 'Не удалось найти бронь в Битриксе.' : e.message;
+      offerDiagnostic(section, e.issue || 'lookup_failed');
+    }
   }
 
   let parkingBusy = false;
@@ -2715,7 +2821,7 @@
       return node;
     };
     const head = make('div', 's-head');
-    const heading = make('span', '', 'Парковка · v' + VERSION); heading.id = 's1826-parking-heading';
+    const heading = make('span', '', 'Парковка'); heading.id = 's1826-parking-heading';
     const close = make('button', 's-textbtn', 'Закрыть'); close.type = 'button'; close.onclick = () => dialog.close();
     head.append(heading, close);
     const body = make('div', 's-body');
@@ -2755,7 +2861,7 @@
     const showResult = result => {
       output.value = result.text;
       status.textContent = '';
-      freshness.textContent = result.until ? `Актуально на ${parkingStamp(result.until)}` : 'Время актуальности не передано — обновите скрипт в Авангарде';
+      freshness.textContent = result.until ? `Актуально на ${parkingStamp(result.until)}` : 'Время расчёта неизвестно';
       if (!Array.isArray(result.rows)) { resultView.append(make('div', 'parking-legacy', result.text)); return; }
       const table = make('table', 'parking-table');
       const thead = document.createElement('thead'); const labels = document.createElement('tr');
@@ -2782,11 +2888,10 @@
       resultView.append(make('div', 's-payout', `${total.amount} ₽`));
       resultView.append(make('div', 's-muted', `Всего на парковке: ${formatDuration(total.ms)} · К оплате: ${total.hours} ч`));
       resultView.append(make('div', 's-muted', 'Остаток свыше 15 минут округляется до следующего часа.'));
-      resultView.append(make('div', 's-muted', `Сформировано: ${parkingStamp(result.calculatedAt)}`));
     };
     parkingBusy = true;
-    freshness.textContent = 'Данные ещё не запрашивались';
-    status.textContent = 'По одному номеру на строку. Расчёт только читает данные. Для добавления часов будет отдельная кнопка.' + (safari ? ' В Safari использую открытую вкладку Авангарда. Если её нет, покажу ссылку.' : '');
+    freshness.textContent = '';
+    status.textContent = 'Проверьте номера. Расчёт не изменит бронь.';
     copy.remove();
     const confirmList = make('textarea', 'parking-copy-text');
     confirmList.setAttribute('aria-label', 'Номера парковок для согласования');
@@ -2813,18 +2918,19 @@
     });
     confirm.remove(); confirmList.remove();
     if (!approved) { parkingBusy = false; skinObserver.disconnect(); dialog.remove(); return; }
-    footer.append(copy);
-    status.textContent = 'Ищу согласованные парковки в Авангарде…';
-    freshness.textContent = 'Получаю данные из Авангарда…';
+    freshness.textContent = '';
     const wait = showWait(status, 'Подключаюсь к Авангарду…');
     try {
       const job = { kind: 'parking', numbers, plates: request.plates, from: request.day };
       const result = await dispatchJob(job, wait.stage, dialog);
       wait.stop();
       if (!dialog.open) return;
-      showResult(result); copy.disabled = false;
+      showResult(result); copy.disabled = false; footer.append(copy);
       if (Array.isArray(result.rows)) await attachParkingReconciliation({ dialog, request, report: result, output, make });
-    } catch (e) { output.value = e.message; status.textContent = e.message; freshness.textContent = 'Расчёт не выполнен'; }
+    } catch (e) {
+      status.textContent = e.message;
+      if (dialog.open && !e.busy && !e.input) offerDiagnostic(dialog, e.issue || 'parking_failed');
+    }
     finally { wait.stop(); parkingBusy = false; if (!dialog.open) { skinObserver.disconnect(); dialog.remove(); } }
   }
 
@@ -2908,7 +3014,7 @@
         const icon = document.createElement('button');
         icon.type = 'button';
         icon.className = 's1826p-btn';
-        icon.title = `Оформить пропуска в Авангарде списком (v${VERSION})`;
+        icon.title = 'Оформить пропуска в Авангарде списком';
         icon.textContent = '🎫 Оформить пропуск';
         const selected = keepSelection(icon);
         icon.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); const p = panel(); if (p) p.openAt(icon, selected()); });
@@ -3101,7 +3207,7 @@
         try {
           const { id, result, error } = JSON.parse(e.detail);
           const w = restBridge.waiting.get(id);
-          if (w) { restBridge.waiting.delete(id); error ? w.reject(new Error(error)) : w.resolve(result); }
+          if (w) { restBridge.waiting.delete(id); error ? w.reject(Object.assign(new Error('Битрикс не выполнил запрос.'), { issue: 'bitrix_error' })) : w.resolve(result); }
         } catch (err) { /* чужое событие */ }
       });
       const tag = document.createElement('script');
@@ -3124,7 +3230,7 @@
       const id = ++restBridge.seq;
       restBridge.waiting.set(id, { resolve, reject });
       window.dispatchEvent(new CustomEvent('s1826-rest', { detail: JSON.stringify({ id, method, params }) }));
-      setTimeout(() => { if (restBridge.waiting.delete(id)) reject(new Error('Bitrix не ответил')); }, 15000);
+      setTimeout(() => { if (restBridge.waiting.delete(id)) reject(Object.assign(new Error('Битрикс не ответил.'), { issue: 'bitrix_timeout' })); }, 15000);
     });
   }
 
@@ -3235,7 +3341,7 @@
         <span class="pills"><button data-f="upcoming" class="active">Предстоящие</button><button data-f="all">Все</button></span>
         <span class="pills"><button data-f="reload" title="Обновить">↻</button></span>
       </div>
-      <div class="hint status"></div>
+      <div class="hint status" role="status"></div>
       <div class="list"></div>`;
     document.body.appendChild(shield(panel));
     const ui = { panel, list: panel.querySelector('.list'), status: panel.querySelector('.status'), title: panel.querySelector('.title'),
@@ -3285,20 +3391,26 @@
     ui.load = async () => {
       const key = dialogKey();
       ui.key = key;
+      const trace = beginDiagnostic(panel, 'bookings');
+      const current = () => ui.key === key && diagnostics.get(panel) === trace;
+      ui.deals = [];
       const name = dialogClientName();
       ui.title.textContent = name ? `Бронирования: ${name}` : 'Бронирования на этом клиенте';
       ui.status.textContent = 'Загружаю брони…';
       ui.list.innerHTML = '';
       try {
         const contact = await dialogContactId();
-        if (!contact) { ui.deals = []; ui.status.textContent = 'У диалога нет контакта в CRM — брони не найти'; return; }
+        if (!current()) return;
+        if (!contact) { ui.status.textContent = 'К диалогу не привязан контакт.'; return; }
         const deals = sortDeals(await loadDeals({ CONTACT_ID: contact }));
-        if (ui.key !== key) return; // пока грузили, открыли другой диалог
+        if (!current()) return; // диалог сменился или запрошено обновление
         ui.deals = deals;
         if (!ui.deals.length) ui.status.textContent = 'У клиента нет броней';
         render();
       } catch (e) {
-        ui.status.textContent = `Bitrix не отдал брони: ${e.message}`;
+        if (!current()) return;
+        ui.status.textContent = 'Не удалось загрузить брони. Попробуйте ещё раз.';
+        offerDiagnostic(panel, e.issue || 'lookup_failed');
       }
     };
 
@@ -3357,7 +3469,7 @@
     } catch { /* даже при потере ответа проверяем запись, не повторяя её */ }
     const saved = await rest('crm.deal.get', { id }).catch(() => null);
     if (String(saved?.ID) !== id || saved.COMMENTS !== current.after)
-      throw new Error('Не удалось подтвердить сохранение. Проверьте комментарий брони №' + id + ' вручную.');
+      throw Object.assign(new Error('Не удалось подтвердить сохранение. Проверьте комментарий брони №' + id + ' вручную.'), { issue: 'comment_unconfirmed' });
     return current.lines.length;
   }
 
@@ -3449,6 +3561,7 @@
     button.onclick = async () => {
       const item = batch, id = select.value;
       if (ui.running || !id || !valid(item, id)) { note.textContent = 'Проверьте выбранный диалог и бронь.'; return; }
+      beginDiagnostic(box, 'comment');
       ui.setRunning(true, 'Работаю с комментарием…');
       select.disabled = button.disabled = true;
       const wait = showWait(note, 'Читаю комментарий брони №' + id + '…');
@@ -3465,7 +3578,10 @@
         const count = await savePassComment(id, item.day, item.labels, preview, () => valid(item, id));
         note.textContent = count ? 'Бронь №' + id + ' · добавлено строк ' + count + '. Прежний текст сохранён.' : 'Все записи уже есть.';
         ui.log('Бронь №' + id + ' · добавлено строк ' + count);
-      } catch (error) { note.textContent = error.message; }
+      } catch (error) {
+        note.textContent = error.message;
+        if (error.issue) offerDiagnostic(box, error.issue);
+      }
       finally { wait.stop(); select.disabled = false; ui.setRunning(false); button.disabled = !valid(item, id); }
     };
   }
@@ -3478,6 +3594,7 @@
     const id = local ? null : ui.commentId();
     const valid = () => local || (key === dialogKey() && anchor?.isConnected && (!id || rentalIds(anchor).includes(id)));
     if (id === '' || !valid()) { ui.summary.textContent = 'Проверьте диалог и выбор брони.'; return; }
+    beginDiagnostic(ui.panel, local ? 'local_create' : 'booking');
     ui.setRunning(true, 'Подтверждение…');
     let deal;
     let title = 'Оформить недостающие пропуска на ' + humanDate(date) + '? Уже действующие будут пропущены.';
@@ -3493,7 +3610,8 @@
           '\nВ конец комментария добавим подтверждённые имена и госномера, включая уже оформленные. При остановке — только проверенные.';
       } catch (error) {
         ui.setRunning(false);
-        ui.summary.textContent = error.message + '. Оформление не начато.';
+        ui.summary.textContent = error.message.replace(/\.?$/, '.') + ' Оформление не начато.';
+        if (error.issue) offerDiagnostic(ui.panel, error.issue);
         return;
       } finally { checking.stop(); }
     }
@@ -3524,8 +3642,12 @@
       stopped = out.stopped;
       verified = out.verified;
       render('', out);
-    } catch (error) { problem = error.message; }
+    } catch (error) {
+      problem = error.message;
+      if (!error.busy) offerDiagnostic(ui.panel, error.issue || 'create_failed');
+    }
     finally { wait.stop(); }
+    if (!problem && rows.some(r => r.status === 'error')) offerDiagnostic(ui.panel, 'unconfirmed');
     const ready = rows.filter(r => ['created', 'existing'].includes(r.status)).map(r => r.label);
     const existing = rows.filter(r => r.status === 'existing').length;
     let saved = false, commentResult = '';
@@ -3538,7 +3660,10 @@
         const count = await savePassComment(id, date, ready, preview, valid);
         saved = true;
         commentResult = 'Бронь №' + id + (count ? ' · добавлено строк ' + count + '. Прежний текст сохранён.' : ' · все записи уже есть.');
-      } catch (error) { commentResult = 'Бронь №' + id + ' · ' + error.message; }
+      } catch (error) {
+        commentResult = 'Бронь №' + id + ' · ' + error.message;
+        if (error.issue) offerDiagnostic(ui.panel, error.issue);
+      }
       finally { saving.stop(); }
     } else if (id) commentResult = 'Нет подтверждённых пропусков. Комментарий не изменён.';
     ui.resetTarget?.();
