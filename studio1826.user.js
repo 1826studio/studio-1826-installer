@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.15.0 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.16.0 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.15.0
+// @version      5.16.0
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.15.0';
+    const VERSION = '5.16.0';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -2733,25 +2733,27 @@
      */
     const MAX_REQUEST_SIZE = 512 * 1024;
 
-    function requestBookingParking(comment, day, booking) {
+    function requestBookingParking(comment, day, booking, kind = 'parking') {
+        const messageType = kind === 'daily-passes' ? 'STUDIO1826_DAILY_PASSES' : 'STUDIO1826_PARKING_REQUEST';
+        const ackType = kind === 'daily-passes' ? 'STUDIO1826_DAILY_PASSES_ACK' : 'STUDIO1826_PARKING_ACK';
         const id = 'parking-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
         const notice = document.createElement('div');
         notice.style.cssText = 'position:fixed;z-index:2147483647;bottom:20px;left:20px;max-width:420px;padding:14px;background:white;color:#222;border:1px solid #ccc;border-radius:10px;font:14px system-ui;pointer-events:auto;';
-        notice.textContent = 'Открываю расчёт парковки…';
+        notice.textContent = kind === 'daily-passes' ? 'Открываю сверку пропусков…' : 'Открываю расчёт парковки…';
         document.body.appendChild(notice);
         const receive = event => {
             if (event.origin !== MAIN_ORIGIN || event.source !== window.top) return;
-            const reply = decodeRequest(event.data, 'STUDIO1826_PARKING_ACK');
+            const reply = decodeRequest(event.data, ackType);
             if (!reply || reply.id !== id) return;
             clearTimeout(timer); window.removeEventListener('message', receive); notice.remove();
         };
         window.addEventListener('message', receive);
         const timer = setTimeout(() => {
             window.removeEventListener('message', receive);
-            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.11.0, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
+            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.12.0, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
             notice.addEventListener('click', () => notice.remove(), { once: true });
         }, 3000);
-        window.top.postMessage(encodeRequest({ type: 'STUDIO1826_PARKING_REQUEST', id, comment, day, booking }), MAIN_ORIGIN);
+        window.top.postMessage(encodeRequest({ type: messageType, id, comment, day, booking, branch: kind === 'daily-passes' ? 'P' : undefined }), MAIN_ORIGIN);
     }
 
     function encodeRequest(message) {
@@ -3093,6 +3095,17 @@
         } catch (_) {
             return '';
         }
+    }
+
+    function calendarPassDay(doc) {
+        const abbr = doc.querySelector('.react-calendar__tile--active abbr[aria-label], .react-calendar__tile--rangeStart abbr[aria-label]');
+        const match = /^(\d{1,2})\s+([а-яё]+)\s+(\d{4})/i.exec(abbr?.getAttribute('aria-label') || '');
+        if (!match) return null;
+        const month = MONTHS_RU.indexOf(match[2].toLowerCase()) + 1;
+        if (!month) return null;
+        const value = `${match[3]}-${String(month).padStart(2, '0')}-${match[1].padStart(2, '0')}`;
+        const stamp = Date.parse(value + 'T00:00:00Z');
+        return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === value ? value : null;
     }
 
     /* Помещение: зал или гримёрное место («Зал 110 (П)», «Гримерное место 1 (П)»). */
@@ -6313,7 +6326,7 @@
         function isOwnNode(node) {
             const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
 
-            return !!element?.closest?.(`#${PANEL_ID}, .booking-copy-button, .s26-badges, .s26-handoff, .s26-arrows, .s26-moves, .s26-hall-eq, .s26-tiles, .s26-icons`);
+            return !!element?.closest?.(`#${PANEL_ID}, .booking-copy-button, .s26-badges, .s26-handoff, .s26-arrows, .s26-moves, .s26-hall-eq, .s26-tiles, .s26-icons, #studio1826-daily-passes-button`);
         }
 
         const observer = new MutationObserver(mutations => {
@@ -6364,7 +6377,31 @@
             return null;
         }
 
+        function ensureDailyPassButton() {
+            let button = document.getElementById('studio1826-daily-passes-button');
+            if (getCategoryFromBranch(document) !== 'P') { button?.remove(); return; }
+            const card = findRoomsCard();
+            if (!card) return;
+            if (!button) {
+                button = document.createElement('button');
+                button.id = 'studio1826-daily-passes-button';
+                button.type = 'button'; button.textContent = 'Сверить пропуска';
+                button.style.cssText = 'display:block;width:calc(100% - 24px);margin:18px 12px 12px;padding:11px 12px;border:1px solid #dfe3e8;border-radius:8px;background:#f4f6f8;color:#333;font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;';
+                for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup']) button.addEventListener(type, event => event.stopPropagation());
+                button.addEventListener('click', event => {
+                    event.preventDefault(); event.stopPropagation();
+                    if (getCategoryFromBranch(document) !== 'P') return;
+                    const day = calendarPassDay(document);
+                    if (!day) { button.textContent = 'Выберите день в календаре'; return; }
+                    button.textContent = 'Сверить пропуска';
+                    requestBookingParking('', day, null, 'daily-passes');
+                });
+            }
+            if (button.parentElement !== card) card.append(button);
+        }
+
         function ensureNotes() {
+            ensureDailyPassButton();
             let notes = document.getElementById(NOTES_ID);
 
             if (!features.notes) {
@@ -6857,7 +6894,7 @@
                 STYLES.native,
                 STYLES.v5,
                 STYLES.toast
-            ].join('\n').replaceAll('#' + WIDGET_ID, ':is(#' + WIDGET_ID + ', #s1826-parking-board)');
+            ].join('\n').replaceAll('#' + WIDGET_ID, ':is(#' + WIDGET_ID + ', #s1826-parking-board, #s1826-daily-passes)');
 
             document.head.appendChild(node);
         }
@@ -10211,7 +10248,7 @@
      * поведение в Tampermonkey/UserScripts: там typeof module === 'undefined'. */
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {
-            VERSION,
+            VERSION, calendarPassDay,
             norm, parseNumber, containsKey, quantity, splitItems,
             findEquipment, formatQuantity, equipmentLine,
             hallLabel, hallNumber, hallDistance, hallPosition, categoryFromHall,
