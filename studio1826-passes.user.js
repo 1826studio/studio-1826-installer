@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.15.1 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.15.2 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.15.1
+// @version      1.15.2
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.15.1';
+  const VERSION = '1.15.2';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1294,14 +1294,21 @@
     }
   }
 
-  async function avanguardMain() {
+  // Сохраняем метку до того, как роутер Авангарда уберёт её при входе.
+  const TEMP_TAB_KEY = 's1826-temporary-job';
+  function temporaryJobId() {
+    const id = /^#s1826-job=([\w-]+)$/.exec(location.hash)?.[1];
+    if (id) writeSession(TEMP_TAB_KEY, id);
+    return id || readSession(TEMP_TAB_KEY);
+  }
+
+  async function avanguardMain(temporaryId) {
     // Запоминаем адрес страницы посетителей — Bitrix откроет именно его
     const rememberUrl = () => {
       if (onGuestsPage()) store.set('guestsUrl', location.origin + location.pathname);
     };
 
     // Вкладка, открытая из Bitrix с заданием
-    const jobMatch = /#s1826-job=([\w-]+)/.exec(location.hash);
     {
       const job = await store.get('job', null);
       // Адрес с #s1826-job мог потеряться при загрузке: тогда берём свежее ничьё задание, если вкладка фоновая
@@ -1311,8 +1318,19 @@
       const resumed = job && job.taken && readSession(JOB_KEY) === job.id && !prev.done;
       if (resumed && readSession('s1826-write-started') === job.id) {
         await store.set(`result:${job.id}`, { ...prev, done: true, error: 'Вкладка обновилась после отправки. Проверьте пропуска. Повторной отправки не было.' });
-      } else if (job && !prev.done && Date.now() - job.createdAt < 120000 && ((!job.taken && job.target !== 'existing' && ((jobMatch && job.id === jobMatch[1]) || fresh)) || resumed)) {
-        const save = (r) => avReloading ? undefined : store.set(`result:${job.id}`, r);
+      } else if (job && !prev.done && Date.now() - job.createdAt < 120000 && ((!job.taken && job.target !== 'existing' && (job.id === temporaryId || fresh)) || resumed)) {
+        const save = async result => {
+          if (avReloading) return;
+          await store.set(`result:${job.id}`, result);
+          // Не все менеджеры возвращают Bitrix объект вкладки с методом close().
+          // Сам факт получения свежего задания не доказывает, что вкладку создал скрипт.
+          if (result.done && job.target === 'new' && temporaryId === job.id && onGuestsPage()) {
+            writeSession(TEMP_TAB_KEY, '');
+            setTimeout(() => {
+              if (!avReloading && onGuestsPage() && readSession(JOB_KEY) === job.id) window.close();
+            }, 800);
+          }
+        };
         if (!resumed) {
           await store.set('job', { ...job, taken: true });
           await save({ done: false, started: true, results: {}, stage: 'Авангард открылся, жду вход' });
@@ -1355,7 +1373,6 @@
             (r) => save({ done: false, ...r }), () => false, prev);
           await save({ done: true, ...out });
           document.title = document.title.replace(/^⏳ Пропуска… /, '✓ ');
-          if (job.target !== 'existing') setTimeout(() => window.close(), 1500); // если Bitrix не закрыл вкладку сам
           if (job.target !== 'existing') return;
         }
       }
@@ -1886,7 +1903,8 @@
       stop?.remove();
       await store.set(lease, 0);
       if (!finished) await store.set(key, { done: true, error: 'Сверка остановлена' });
-      if (tab && tab.close) tab.close();
+      try { if (typeof tab?.close === 'function') Promise.resolve(tab.close()).catch(() => {}); }
+      catch { /* Временная вкладка также закрывается сама после сохранения результата. */ }
     }
   }
 
@@ -2827,8 +2845,9 @@
     ? document.addEventListener('DOMContentLoaded', fn, { once: true }) : fn());
 
   if (location.hostname === 'my.avanguard.pro') {
+    const temporaryId = temporaryJobId();
     patchPageWorld();
-    whenReady(avanguardMain);
+    whenReady(() => avanguardMain(temporaryId));
   } else {
     whenReady(bitrixMain);
   }

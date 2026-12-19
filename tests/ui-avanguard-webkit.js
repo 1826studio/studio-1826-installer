@@ -8,7 +8,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     const context = await browser.newContext();
     const url = 'https://my.avanguard.pro/account/354/guests';
     const day = '2027-01-03';
-    let expired = false;
+    let expired = false, existingGuest = false;
     const calls = [], errors = [];
     context.on('page', p => p.on('pageerror', e => errors.push(String(e))));
     await context.route('**/*', async route => {
@@ -22,7 +22,9 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
         if (expired) return route.fulfill({ status: 401, headers });
         await new Promise(resolve => setTimeout(resolve, 300));
       }
-      return route.fulfill({ headers, json: { result: [], paginator: { totalPages: 2 } } });
+      const result = existingGuest
+        ? [{ id: 1, name: 'Тестовый Гость', dateStart: '2027-01-02T21:00:00Z', dateFinish: '2027-01-03T20:59:59Z' }] : [];
+      return route.fulfill({ headers, json: { result, paginator: { totalPages: 2 } } });
     });
     const holder = await context.newPage();
     await holder.goto(url);
@@ -63,6 +65,26 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     assert.equal(loaded.at(-1).results[0].status, 'missing');
     assert.ok(loaded.some(s => /2 из 2/.test(s.stage)));
     assert.deepEqual(calls, ['GET','GET']);
+    // Менеджер не вернул Bitrix объект вкладки. Проверяем реальное закрытие в WebKit.
+    existingGuest = true;
+    const popupEvent = holder.waitForEvent('popup', { timeout: 5000 });
+    await holder.evaluate(url => { window.open(url + '#s1826-job=auto', '_blank'); }, url);
+    const popup = await popupEvent;
+    await popup.waitForLoadState();
+    await popup.evaluate(day => {
+      const job = { id: 'auto', kind: 'daily-passes', from: day, labels: ['Тестовый Гость'], action: 'create', target: 'new', createdAt: Date.now() };
+      window.GM = {
+        getValue: async (k,d) => k === 'job' ? job : d,
+        setValue: async (k,v) => { if (k === 'result:auto' && v.done) localStorage.setItem('saved', JSON.stringify(v)); }
+      };
+    }, day);
+    const closed = popup.waitForEvent('close', { timeout: 7000 });
+    await popup.addScriptTag({ content: source });
+    await closed;
+    const saved = await holder.evaluate(() => JSON.parse(localStorage.getItem('saved')));
+    assert.equal(saved.results[0].status, 'existing');
+    assert.equal(holder.isClosed(), false);
+    assert.deepEqual(calls.splice(2), ['GET', 'GET']);
     expired = true;
     const recovery = await run('expired', 'create', true);
     assert.equal(recovery.at(-1).done, false);
