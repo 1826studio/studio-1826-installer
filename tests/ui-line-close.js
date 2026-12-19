@@ -55,10 +55,78 @@ const playwright = require('playwright');
     await page.locator('[data-confirm]').waitFor({ state:'detached', timeout:5500 });
     await close.click();
     assert.deepEqual(await count(), [1, 0]);
+    // Состояние Bitrix и завершение на сервере имитируем без реальных обращений.
+    await page.evaluate(() => {
+      window.uid = 7; window.chat = 'chat11'; window.session = 101;
+      window.calls = []; window.opened = [];
+      class SessionFinishService {
+        finishChat(id) {
+          window.calls.push(id);
+          return new Promise((resolve, reject) => { window.done = resolve; window.fail = reject; });
+        }
+      }
+      const getters = {
+        get 'application/getLayout'() { return { entityId: window.chat }; },
+        'application/isLinesChatOpen': id => id === window.chat,
+        'chats/get': id => ({ chatId: Number(id.slice(4)), name: 'Клиент ' + id }),
+        'openLines/sessions/getByChatId': () => ({ id: window.session, isClosed:false }),
+        'openLines/sessions/isOwner': () => true
+      };
+      window.BX = {
+        Messenger: { v2: { Application: { Core: { getUserId: () => window.uid, getStore: () => ({ getters }) } },
+          Lib: { Messenger: { openLines: id => window.opened.push(id) } } } },
+        OpenLines: { v2: { Provider: { Service: { SessionFinishService } } } }
+      };
+      const header = document.createElement('ul');
+      header.className = 'bx-imol-header-actions';
+      document.querySelector('#finish').before(header);
+    });
+    const recent = page.getByText('Недавно закрытые', { exact:true });
+    await recent.waitFor();
+    await close.click();
+    await page.evaluate(() => window.session++);
+    await close.click();
+    assert.deepEqual(await page.evaluate(() => window.calls), []);
+    await close.click();
+    assert.deepEqual(await count(), [1, 0]); // Без штатного окна подтверждения
+    await close.click();
+    await close.click();
+    assert.deepEqual(await page.evaluate(() => window.calls), ['chat11']);
+    const undo = page.getByText('Вернуть диалог', { exact:true });
+    assert.equal(await undo.count(), 0);
+    await page.evaluate(() => window.fail());
+    await page.getByText(/не подтвердил закрытие/).waitFor();
+    await recent.click();
+    await page.getByText('Пока нет закрытых диалогов').waitFor();
+    await page.keyboard.press('Escape');
+    await close.click();
+    await close.click();
+    await page.evaluate(() => { window.chat = 'chat12'; window.done(); });
+    await undo.click();
+    assert.deepEqual(await page.evaluate(() => window.opened), ['chat11']);
+    await page.evaluate(async () => {
+      const service = new BX.OpenLines.v2.Provider.Service.SessionFinishService();
+      for (let i = 12; i <= 32; i++) {
+        const result = service.finishChat('chat' + i);
+        window.done();
+        await result;
+      }
+    });
+    await undo.waitFor();
+    await undo.waitFor({ state:'detached', timeout:11500 });
+    await recent.click();
+    const entries = page.locator('.s1826-line-menu button');
+    assert.equal(await entries.count(), 20);
+    assert.match(await entries.first().innerText(), /Клиент chat32/);
+    await entries.last().click();
+    assert.deepEqual(await page.evaluate(() => window.opened), ['chat11', 'chat13']);
+    await page.evaluate(() => { window.uid = 8; document.body.append(document.createElement('div')); });
+    await recent.click();
+    await page.getByText('Пока нет закрытых диалогов').waitFor();
     await page.locator('#finish').evaluate(el => el.remove());
     await close.waitFor({ state:'detached' });
     assert.equal(await page.locator('textarea').inputValue(), 'Черновик');
     assert.deepEqual(errors, []);
-    console.log('PASS', engine, 'line close placement, two clicks, Escape, timeout, chat change, native control replacement, draft preserved');
+    console.log('PASS', engine, 'line close placement, two clicks, Escape, timeout, chat change, native control replacement, draft preserved, confirmed close, undo, expiry, recent 20 by operator');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

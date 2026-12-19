@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.7 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.8 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.7
+// @version      1.16.8
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.7';
+  const VERSION = '1.16.8';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1952,9 +1952,156 @@
   // Окно ввода перерисовывается при смене диалога, поэтому следим за страницей и вставляем заново.
   const LINES_BUTTONS = '.bx-imol-textarea-buttons';
 
+  // Открываем историю только в Линиях. Возврат не начинает сессию за оператора.
+  function installLineHistory() {
+    const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+    const core = () => page.BX?.Messenger?.v2?.Application?.Core;
+    const service = () => page.BX?.OpenLines?.v2?.Provider?.Service?.SessionFinishService;
+    const operator = () => Number(core()?.getUserId?.()) || 0;
+    const key = uid => 's1826.closedLines.' + uid;
+    const valid = id => /^chat[1-9]\d*$/.test(id);
+    const memory = new Map(), busy = new Set();
+    function read(uid) {
+      if (memory.has(uid)) return memory.get(uid);
+      try {
+        return JSON.parse(localStorage.getItem(key(uid)) || '[]')
+          .filter(x => valid(x.id) && typeof x.name === 'string' && Number.isFinite(x.at)).slice(0, 20);
+      } catch (_) { return []; }
+    }
+    function button(label, click) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.textContent = label;
+      el.onclick = e => { e.stopPropagation(); click(); };
+      return el;
+    }
+    const menu = document.createElement('div'), toast = document.createElement('div');
+    menu.className = 's1826-line-menu';
+    toast.className = 's1826-line-toast';
+    toast.setAttribute('role', 'status');
+    let timer, user, watched;
+    function notice(text, entry) {
+      clearTimeout(timer);
+      toast.replaceChildren(text);
+      if (entry) toast.append(button('Вернуть диалог', () => open(entry)));
+      document.body.append(toast);
+      timer = setTimeout(() => toast.remove(), entry ? 10000 : 4500);
+    }
+    async function open(entry) {
+      menu.remove();
+      toast.remove();
+      if (!user || user !== operator() || !valid(entry.id)) return;
+      try {
+        await page.BX.Messenger.v2.Lib.Messenger.openLines(entry.id);
+      } catch (_) { notice('Не удалось открыть переписку. Попробуйте ещё раз.'); }
+    }
+    const toggle = button('Недавно закрытые', () => {
+      if (menu.isConnected) return menu.remove();
+      if (!user || user !== operator()) return;
+      menu.replaceChildren();
+      for (const entry of read(user)) {
+        const item = button(entry.name, () => open(entry));
+        const time = document.createElement('small');
+        time.textContent = new Date(entry.at).toLocaleString('ru-RU', {
+          day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'
+        });
+        item.append(time);
+        menu.append(item);
+      }
+      if (!menu.childElementCount) menu.textContent = 'Пока нет закрытых диалогов';
+      const box = toggle.getBoundingClientRect();
+      menu.style.top = box.bottom + 5 + 'px';
+      menu.style.right = Math.max(8, Math.min(innerWidth - 350, innerWidth - box.right)) + 'px';
+      document.body.append(menu);
+    });
+    toggle.className = 's1826-line-history';
+    document.addEventListener('pointerdown', e => {
+      if (!menu.contains(e.target) && !toggle.contains(e.target)) menu.remove();
+    }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') menu.remove(); }, true);
+    window.addEventListener('storage', e => { if (e.key === key(user)) menu.remove(); });
+
+    function record(uid, id, name) {
+      if (!uid || uid !== operator() || !valid(id)) return;
+      const entry = { id, name: name || id, at: Date.now() };
+      const list = [entry, ...read(uid).filter(x => x.id !== id)].slice(0, 20);
+      try { localStorage.setItem(key(uid), JSON.stringify(list)); memory.delete(uid); }
+      catch (_) { memory.set(uid, list); }
+      menu.remove();
+      notice('Диалог закрыт', entry);
+    }
+    // Штатная кнопка тоже проходит через finishChat, но только после подтверждения.
+    // Не меняем возвращаемый Promise и не считаем исчезновение строки успехом.
+    function observeFinish() {
+      const proto = service()?.prototype;
+      if (!proto?.finishChat || watched === proto.finishChat) return;
+      const original = proto.finishChat;
+      function observed(id, ...args) {
+        let uid, name;
+        try {
+          uid = operator();
+          name = core().getStore().getters['chats/get'](id, true)?.name;
+        } catch (_) { uid = 0; }
+        const result = original.call(this, id, ...args);
+        if (uid) result?.then?.(() => record(uid, id, name), () => {});
+        return result;
+      }
+      try { proto.finishChat = observed; watched = observed; } catch (_) { /* защищённый прототип */ }
+    }
+    function active() {
+      const getters = core()?.getStore?.()?.getters;
+      const id = getters?.['application/getLayout']?.entityId;
+      if (!valid(id) || !getters['application/isLinesChatOpen']?.(id)) return;
+      const chat = getters['chats/get']?.(id, true);
+      const session = chat && getters['openLines/sessions/getByChatId']?.(chat.chatId, true);
+      if (session?.id && !session.isClosed) return {
+        id, session: session.id, name: chat.name, uid: operator(), own: getters['openLines/sessions/isOwner']?.(id)
+      };
+    }
+    async function finish(current) {
+      let info;
+      try { info = active(); } catch (_) { return notice('Не удалось проверить активный диалог.'); }
+      if (!info || !info.own || !info.uid || !service()) {
+        current.finish.click();
+        return;
+      }
+      if (current.key !== [info.uid, info.id, info.session].join('/') || busy.has(info.id)) return;
+      const scope = current.finish.closest('.bx-imol-content-default-openlines__container');
+      if (!scope || document.querySelectorAll('.bx-imol-content-default-openlines__container').length !== 1) {
+        current.finish.click();
+        return;
+      }
+      busy.add(info.id);
+      const slow = setTimeout(() => notice('Жду подтверждения закрытия от Битрикса…'), 1200);
+      const delayed = setTimeout(() => notice('Ответ задерживается. Проверьте статус диалога в Битриксе.'), 7000);
+      try {
+        const Service = service();
+        const observed = Service.prototype.finishChat === watched;
+        await new Service().finishChat(info.id);
+        if (!observed) record(info.uid, info.id, info.name);
+      } catch (_) { notice('Битрикс не подтвердил закрытие. Проверьте диалог.'); }
+      finally { clearTimeout(slow); clearTimeout(delayed); busy.delete(info.id); }
+    }
+    function sync() {
+      const scope = document.querySelector('.bx-imol-content-default-openlines__container');
+      const uid = operator();
+      if (uid !== user || !scope) {
+        menu.remove(); toggle.remove(); toast.remove(); user = uid;
+      }
+      if (!uid || !scope) return;
+      observeFinish();
+      const actions = scope.querySelector('.bx-imol-header-actions');
+      if (actions) {
+        if (actions.previousElementSibling !== toggle) actions.before(toggle);
+      } else if (toggle.parentElement !== scope) scope.append(toggle);
+    }
+    return { sync, finish, active };
+  }
+
   // Только штатное завершение текущей открытой линии. Заголовок Bitrix
   // пересоздаётся для каждого dialogId, даже если URL окна не меняется.
   function installLineClose() {
+    const history = installLineHistory();
     const finishSelector = '[data-testid="openlines-header-finish-btn"], .bx-imol-header-actions [data-slot-id="finish"]';
     const sendSelector = '.bx-im-textarea-send-button';
     const buttons = new Map();
@@ -1978,7 +2125,9 @@
       const controls = [...scope.querySelectorAll(finishSelector)].filter(el =>
         el.getClientRects().length && !el.closest('[inert], [hidden], [aria-hidden=true]') && getComputedStyle(el).visibility === 'visible');
       if (controls.length !== 1 || controls[0].matches(':disabled, [aria-disabled=true], [aria-busy=true]')) return;
-      return { send, finish: controls[0], key: dialogKey() || row.closest('[data-dialog-id]')?.dataset.dialogId || '' };
+      let info;
+      try { info = history.active(); } catch (_) { /* остаётся штатная кнопка */ }
+      return { send, finish: controls[0], key: info ? [info.uid, info.id, info.session].join('/') : dialogKey() || row.closest('[data-dialog-id]')?.dataset.dialogId || '' };
     }
     function create(row, send) {
       const button = document.createElement('button');
@@ -2005,7 +2154,7 @@
         if (!current || current.send !== send || !row.isConnected) return;
         if (previous?.button === button && previous.finish === current.finish &&
             previous.key === current.key && performance.now() < previous.until) {
-          current.finish.click();
+          void history.finish(current);
           return;
         }
         pending = { button, ...current, until: performance.now() + 4000 };
@@ -2024,6 +2173,7 @@
     window.addEventListener('blur', reset);
     document.addEventListener('visibilitychange', reset);
     return () => {
+      try { history.sync(); } catch (_) { /* Bitrix ещё загружает мессенджер */ }
       for (const [row, button] of buttons) {
         const current = row.isConnected && target(row);
         if (pending?.button === button && (pending.finish !== current?.finish || pending.key !== current?.key)) reset();
@@ -2696,6 +2846,24 @@
       requestParking({ detail: JSON.stringify(request) });
     });
     addStyle(PARKING_BOARD_CSS + PARKING_BOARD_CSS.replaceAll('s1826-parking-board', 's1826-daily-passes') + PANEL_CSS + `
+      .s1826-line-history, .s1826-line-menu button, .s1826-line-toast button {
+        border:0; border-radius:14px; padding:6px 10px; font:500 13px/1.3 system-ui;
+        cursor:pointer; color:#1667b2; background:#eaf4ff; white-space:nowrap;
+      }
+      .s1826-line-history:hover, .s1826-line-toast button:hover { background:#d3eaff }
+      .bx-imol-content-default-openlines__container:has(> .s1826-line-history) { position:relative }
+      .bx-imol-content-default-openlines__container > .s1826-line-history { position:absolute; right:14px; top:12px; z-index:4 }
+      .s1826-line-menu, .s1826-line-toast {
+        position:fixed; z-index:100000; padding:10px; font:14px/1.4 system-ui;
+        background:white; color:#263547; box-shadow:0 6px 28px #14274133; border-radius:16px;
+      }
+      .s1826-line-menu { width:min(320px,calc(100vw - 40px)); max-height:60vh; overflow:auto }
+      .s1826-line-menu button { display:flex; align-items:center; gap:12px; padding:10px;
+        text-align:left; width:100%; background:transparent; color:inherit; white-space:normal; overflow-wrap:anywhere }
+      .s1826-line-menu button:hover { background:#eef6ff }
+      .s1826-line-menu small { color:#627488; white-space:nowrap; margin-left:auto }
+      .s1826-line-toast { bottom:20px; left:50%; transform:translateX(-50%); background:#263547; color:white }
+      .s1826-line-toast button { margin-left:12px }
       .bx-im-textarea__content:has(.s1826-line-close) .bx-im-textarea__top { padding-right: 36px; }
       .bx-im-textarea-send-button > .s1826-line-close {
         position:absolute; bottom:calc(100% + 5px); left:50%; transform:translateX(-50%); z-index:4;
