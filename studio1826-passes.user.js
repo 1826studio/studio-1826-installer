@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.15.2 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.0 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.15.2
+// @version      1.16.0
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.15.2';
+  const VERSION = '1.16.0';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -776,8 +776,142 @@
     return lines.join('\n');
   }
 
+  // Подсказка для копирования, не источник автоматической записи в CRM.
+  const COMMON_FIRST = new Set(`
+    аврора агата азат айгуль айдар алекс александр александра алексей алена алина алиса алия алла алёна
+    амина амир анастасия анатолий ангелина андрей анна антон арина арсений артем артемий артур артём
+    богдан борис вадим валерий валерия василий василиса вера вероника виктор виктория виолетта виталий
+    влад владимир владислав галина георгий глеб григорий давид дамир даниил даниэль дарина дарья даша
+    денис диана дмитрий ева евгений евгения егор екатерина елена елизавета жанна злата иван игнат игорь
+    ильдар илья инна ирина камилла карина каролина катерина катя кира кирилл кристина ксения лариса лев
+    лиана лиза лилия лина люба любовь людмила майя макар максим маргарита марина мария марк матвей маша
+    мила милана мирон михаил надежда назар наталия наталья никита николай нина нонна оксана олег олеся
+    ольга павел петр полина пётр раман рамиль регина ренат рита роберт роман ростислав руслан сабина
+    самира саша светлана семён сергей софия софья станислав стас стефания тамара татьяна тимофей тимур
+    ульяна федор фёдор элина эльнара эмилия эрик юлиана юлия юрий яна ярослав ярослава
+  `.trim().split(/\s+/));
+  const FAMILY_NAME = /(?:[а-яё]{2,}(?:ов|ев|ёв|ин|ын|ский|ская|цкий|цкая|енко|ян|швили|дзе|ова|ева|ёва|ина|ына))$/i;
+  const NOT_PERSON = /^(?:один|магазин|логин|вход|человек|сколько|время|хочу|можете|можем|буду|будут|будем|стоит|придёт|придет|добавьте|запишите|для|это|уточните|здравствуйте|завтра|сегодня|спасибо|хорошо|отлично|привет|добрый|доброе|день|вечер|утро|можно|будет|нужно|подскажите|пожалуйста|аренда|съёмка|съемка|бронь|зал|павелецкая|серпуховская|парковка|машина|авто|номер|телефон|адрес|оплата|готово|готов|пропуск|пропуска|доставка|студия|москва|мерседес|тойота|киа|бмв|хендай|шкода|ауди|nissan|kia|bmw|toyota|audi|mercedes|ок|да|нет)$/i;
+
+  function messagePassText(raw) {
+    if (!raw || raw.length > 20000) return '';
+    const output = new Map();
+    const add = text => output.set(normalize(text), text);
+    for (let line of raw.split(/[\n;,]+|\s+и\s+/i)) {
+      const plates = [];
+      line = line.replace(new RegExp(PLATE_IN_TEXT.source, 'gi'), (match, prefix) => {
+        const plate = parsePlate(match);
+        if (plate) plates.push(plateKey(plate.number, plate.region));
+        return prefix + ' ';
+      });
+      const named = /(?:^|\s)(?:фио|имя|фамилия|отчество|меня зовут)\s*[:—-]?\s+/i;
+      const explicit = named.test(line);
+      const text = cleanMessage(line.replace(named, ' '), { noise: true }).replace(/[«»"()]/g, ' ').trim();
+      if (!COMPANY.test(text) && !STATUS_WORD.test(text)) {
+        const chunks = text.match(/[A-Za-zА-Яа-яЁё]+(?:[-’'][A-Za-zА-Яа-яЁё]+)*\.?/g) || [];
+        const first = w => w.toLowerCase().split('-').every(part => COMMON_FIRST.has(part));
+        const strong = w => first(w) || FAMILY_NAME.test(w) || PATRONYMIC.test(w);
+        const capital = w => /^[А-ЯЁA-Z]/.test(w);
+        let group = [];
+        const flush = () => {
+          if (group.length && (explicit || group.some(first) || group.some(w => strong(w) && (capital(w) || group.length > 1)) || group.length >= 2 && group.every(capital))) {
+            for (const name of splitByPatronymics(group.join(' ')).split('\n')) {
+              if (NAME_LIKE.test(name)) add(properName(name));
+            }
+          }
+          group = [];
+        };
+        for (const word of chunks) {
+          if (NOT_PERSON.test(word) || (!capital(word) && !explicit && !strong(word) &&
+              !(chunks.length <= 3 && chunks.some(first) && chunks.every(w => w === w.toLowerCase())) && !NAME_PARTICLE.test(word))) {
+            flush(); continue;
+          }
+          if (word.length > 1 || word.endsWith('.')) group.push(word);
+        }
+        flush();
+      }
+      plates.forEach(add);
+    }
+    return [...output.values()].join('\n');
+  }
+
+  const LINE_TEXT = '.bx-im-message-default-content__text-container, .bx-im-message-default-content__text, .bx-im-message-text__container, .bx-im-message-base__text, .bx-im-message-content__text, .bx-im-message-default-content__container, .bx-im-message-base__body .bx-im-message-text, .bx-im-message-base__body .bx-im-message-base__content';
+  const COPY_CLASS = 's1826p-message-copy';
+  const lineCache = new WeakMap();
+
+  function lineText(el) {
+    const copy = el.cloneNode(true);
+    copy.querySelectorAll('button, time, blockquote, [contenteditable], [class*="__author"], [class*="__time"], [class*="__status"], [class*="__quote"], [class*="message-quote"], [class*="bx-im-attach"], [class*="message-reaction"]').forEach(n => n.remove());
+    copy.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+    copy.querySelectorAll('div,p,li').forEach(n => n.append('\n'));
+    return messagePassText(copy.textContent);
+  }
+
+  async function copyLine(el, button) {
+    const value = lineText(el);
+    if (!value || !button.isConnected) return;
+    let copied = false;
+    try { await navigator.clipboard.writeText(value); copied = true; } catch {
+      const field = document.createElement('textarea');
+      field.value = value;
+      field.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.append(field);
+      field.select();
+      try { copied = document.execCommand('copy'); } catch { /* ручное копирование ниже */ }
+      field.remove();
+    }
+    if (!button.isConnected) return;
+    if (!copied) {
+      const dialog = shield(document.createElement('dialog'));
+      dialog.innerHTML = '<p>Скопируйте выделенный текст вручную</p><textarea readonly rows="6"></textarea><form method="dialog"><button>Закрыть</button></form>';
+      dialog.querySelector('textarea').value = value;
+      dialog.onclose = () => dialog.remove();
+      document.body.append(dialog); dialog.showModal(); dialog.querySelector('textarea').select();
+      return;
+    }
+    button.textContent = '✓ Скопировано';
+    setTimeout(() => { if (button.isConnected) button.textContent = 'Копировать'; }, 1600);
+  }
+
+  function syncLineCopy() {
+    const scopes = new Set(document.querySelectorAll('.bx-imol-content-openlines, .bx-imol-content-openlines__container'));
+    for (const row of document.querySelectorAll(LINES_BUTTONS)) {
+      if (!row.getClientRects().length) continue;
+      const scope = row.closest('.bx-im-dialog-chat__container, .bx-im-content-chat, .bx-imol-content-openlines, [data-dialog-id]');
+      if (scope) scopes.add(scope);
+      else if (!scopes.size) scopes.add(document);
+    }
+    const keep = new Set();
+    for (const scope of scopes) {
+      for (const el of scope.querySelectorAll(LINE_TEXT)) {
+        if (el.querySelector(LINE_TEXT) || el.closest('blockquote, [contenteditable], [aria-hidden=true], [class*="message-quote"], [class*="message-system"]')) continue;
+        if (scope === document && el.closest('.bx-im-content-chat, [data-dialog-id]') &&
+            !el.closest('.bx-im-content-chat, [data-dialog-id]').querySelector(LINES_BUTTONS)) continue;
+        const raw = el.innerHTML;
+        let cached = lineCache.get(el);
+        if (!cached || cached.raw !== raw) {
+          cached?.button?.remove();
+          const value = lineText(el);
+          const button = value ? shield(document.createElement('button')) : null;
+          if (button) {
+            button.type = 'button'; button.className = COPY_CLASS;
+            button.textContent = 'Копировать';
+            button.title = 'Скопировать данные для пропуска\n' + value;
+            button.onclick = event => { event.preventDefault(); copyLine(el, button); };
+          }
+          cached = { raw, button }; lineCache.set(el, cached);
+        }
+        if (cached.button) {
+          keep.add(cached.button);
+          if (el.nextElementSibling !== cached.button) el.after(cached.button);
+        }
+      }
+    }
+    for (const button of document.querySelectorAll('.' + COPY_CLASS)) if (!keep.has(button)) button.remove();
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { commentPlan, appendComment, confirmedCars, passCarDigits, buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
+    module.exports = { messagePassText, commentPlan, appendComment, confirmedCars, passCarDigits, buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
       apiPeriod, parseApiTime, dayBounds, guestCoversDay, matchingPasses, eventKind, parkedTime, formatDuration, guestsForRow, pageWorldCode, pickDoneMessage, donePool, placeDoneMessage, hallFromProducts, bxDateTime, dealSummary, dealLine, sortDeals, VERSION };
     return;
   }
@@ -2346,6 +2480,9 @@
       .s1826p-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; margin-left: 6px; padding: 0 10px;
         border: 1px solid rgba(31,111,235,.35); border-radius: 12px; background: rgba(31,111,235,.08); color: #1f6feb;
         font: 600 12px system-ui; white-space: nowrap; cursor: pointer; }
+      .s1826p-message-copy { display:block; margin:4px 0 2px; padding:3px 9px; border:1px solid currentColor; border-radius:8px;
+        background:transparent; color:inherit; font:500 12px/1.35 system-ui; opacity:.8; cursor:pointer; user-select:none; }
+      .s1826p-message-copy:hover,.s1826p-message-copy:focus-visible { opacity:1; background:#80808022; }
       .s1826p-btn:hover { background: rgba(31,111,235,.16); }
     ` + DEALS_CSS);
     let ui = null;
@@ -2410,12 +2547,24 @@
       annotateDealLinks();
     };
     inject();
-    let scheduled = false;
-    new MutationObserver(() => {
+    syncLineCopy();
+    let scheduled = false, linesChanged = false;
+    const relevant = LINE_TEXT + ', ' + LINES_BUTTONS + ', .bx-imol-content-openlines, .bx-imol-content-openlines__container';
+    new MutationObserver(records => {
+      linesChanged ||= records.some(record => {
+        const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        if (node?.closest(relevant)) return true;
+        return [...record.addedNodes, ...record.removedNodes].some(n => n.nodeType === 1 &&
+          (n.matches(relevant) || n.querySelector(relevant)));
+      });
       if (scheduled) return;
       scheduled = true;
-      requestAnimationFrame(() => { scheduled = false; inject(); });
-    }).observe(document.body, { childList: true, subtree: true });
+      requestAnimationFrame(() => {
+        scheduled = false;
+        if (linesChanged) { linesChanged = false; syncLineCopy(); }
+        inject();
+      });
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
   let lastDone = '';

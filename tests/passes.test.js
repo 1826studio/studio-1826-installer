@@ -498,3 +498,15 @@ test('пропуск готов: ссылка «как нас найти» вс�
   assert.match(src, /DONE_LINK = 'https:\/\/1826\.studio\/pav\/contacts'/);
   assert.doesNotMatch(src, /серпух\/i\.test/);
 });
+
+test('данные для копирования из сообщения линии', () => {
+  const { messagePassText } = require('../studio1826-passes.user.js');
+  for (const word of ['Иван', 'Иванов', 'Иванович', 'Анна-Мария']) {
+    assert.equal(messagePassText(word), word);
+  }
+  assert.equal(messagePassText('Фамилия: Хван'), 'Хван');
+  assert.equal(messagePassText('Иванов Иван и Анна Петрова\nавто A 123 BC 777 RUS, М007КХ99'), 'Иванов Иван\nАнна Петрова\nА123ВС 777\nМ007КХ 99');
+  for (const text of ['Один человек', 'Можно перенести бронь?', 'Аренда №123456', 'Спасибо большое', 'Телефон +7 999 111 22 33']) {
+    assert.equal(messagePassText(text), '');
+  }
+});

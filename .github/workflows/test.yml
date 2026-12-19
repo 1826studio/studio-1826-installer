@@ -37,5 +37,6 @@ jobs:
       - run: node tests/ui-calendar-sidebar.js
       - run: node tests/ui-daily-passes.js
       - run: node tests/ui-pass-comment.js
+      - run: node tests/ui-message-copy.js
       - run: node tests/ui-equipment.js
       - run: node tests/ui-layout.js
