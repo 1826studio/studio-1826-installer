@@ -50,7 +50,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     await page.waitForTimeout(600);
     // Ускорить только часы ожидающей вкладки, без изменения скрипта.
     await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 32000; });
-    await ui.locator('.summary').getByText(/Подтверждено 1 из 1/).waitFor();
+    await ui.locator('.summary').getByText(/Авангард подтвердил оформление/).waitFor();
     assert.deepEqual(jobs, ['create', 'check']);
     assert.equal(guests.length, 1);
     assert.equal(popups.length, 2);

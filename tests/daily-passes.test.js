@@ -20,7 +20,7 @@ test('все брони P, имена/контакты/машины; повто�
   ], [{ ID: 9, LAST_NAME: 'Сидорова', NAME: 'Анна' }]);
   assert.deepEqual(new Set(result.entries.map(e => e.label)), new Set(['Иванов Иван', 'Петров Петр', 'Машина · А123ВС 777', 'Сидорова Анна']));
   assert.equal(result.duplicates, 2);
-  assert.match(result.issues.join('\n'), /590.*полный госномер/);
+  assert.match(result.issues[0].message, /590.*полный госномер/);
 });
 test('марки машин и заметки не становятся людьми', () => {
   const result = buildDayPassCandidates([{ ID: 1, UF_CRM_1726582733243: '111', COMMENTS: 'Мерседес x643те799\nДобавить Красный Фон\nДжили х413вс977' }]);

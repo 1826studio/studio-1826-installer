@@ -9,6 +9,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     const context = await browser.newContext({ permissions: ['clipboard-read'] });
     context.setDefaultTimeout(9000);
     const store = new Map(), writes = [], errors = [], posts = [], opened = [];
+    let failures = 1, loseReply = false;
     const guests = [{ id: 1, name: 'Другой Гость', carNumber: 'В123ТТ', carRegion: '99',
       dateStart: '2027-01-02T21:00:00Z', dateFinish: '2027-01-03T20:59:59Z' }];
     const deal = { ID: '42', TITLE: 'Аренда №42', COMMENTS: '<b>Сохранить текст</b><br>Иванов Иван', UF_CRM_DATETIME_START: '2027-01-03T12:00:00+03:00' };
@@ -31,9 +32,11 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
       if (req.url().startsWith('https://api.avanguard.pro/')) {
         const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
         if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        if (req.method() === 'GET' && failures > 0) { failures--; return route.abort('failed'); }
         if (req.method() === 'POST') {
           const body = req.postDataJSON(); posts.push(body);
           guests.push({ ...body, id: guests.length + 1 });
+          if (loseReply) return route.abort('failed');
         }
         return route.fulfill({ headers, json: { result: req.method() === 'POST' ? { id: guests.length } : guests } });
       }
@@ -128,6 +131,27 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     assert.equal(deal.COMMENTS, writes[0].fields.COMMENTS + '<br>Ручная правка<br>Соколова Анна<br>Орлова Мария');
     assert.equal(await check.isChecked(), false);
     assert.equal(posts.length, 3);
+    await worker.evaluate(() => sessionStorage.setItem('s1826-reloads', JSON.stringify([Date.now(), Date.now()])));
+    failures = 2;
+    await ui.locator('textarea').fill('Новый Гость');
+    await check.check();
+    await target.selectOption('42');
+    await ui.locator('.start').click();
+    await approve.click();
+    await ui.locator('.summary.warning').waitFor();
+    assert.match(await ui.locator('.summary').innerText(), /Оформление не началось.*\nКомментарий к брони не изменён/);
+    assert.equal(await ui.locator('progress').isVisible(), false);
+    await ui.getByText('Скачать диагностику').waitFor();
+    assert.equal(posts.length, 3);
+    assert.equal(writes.length, 2);
+    await ui.screenshot({ path: '/private/tmp/1826-chrome-error.png' });
+    loseReply = true;
+    await ui.locator('.start').click();
+    await ui.getByText('Да, оформить').click();
+    await ui.locator('.summary').getByText(/Авангард подтвердил оформление/).waitFor();
+    assert.equal(posts.length, 4);
+    assert.equal(writes.length, 2);
+    assert.equal(await ui.locator('.s1826-diagnostic').count(), 0);
     await worker.close();
     await ui.locator('textarea').fill('Тестовый Гость');
     await ui.locator('.start').click();
