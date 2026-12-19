@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.8 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.9 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.8
+// @version      1.16.9
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.8';
+  const VERSION = '1.16.9';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -2882,6 +2882,9 @@
       .s1826p-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; margin-left: 6px; padding: 0 10px;
         border: 1px solid rgba(31,111,235,.35); border-radius: 12px; background: rgba(31,111,235,.08); color: #1f6feb;
         font: 600 12px system-ui; white-space: nowrap; cursor: pointer; }
+      .messageservice-message-editor__footer:has(.s1826p-remind) { gap:8px; flex-wrap:wrap }
+      .messageservice-message-editor__footer__buttons:has(.s1826p-remind) { flex-wrap:wrap }
+      .s1826p-btn.s1826p-remind { height:30px; border-radius:8px; margin:0 }
       .s1826p-message-copy { display:block; margin:4px 0 2px; padding:3px 9px; border:1px solid currentColor; border-radius:8px;
         background:transparent; color:inherit; font:500 12px/1.35 system-ui; opacity:.8; cursor:pointer; user-select:none; }
       .s1826p-message-copy:hover,.s1826p-message-copy:focus-visible { opacity:1; background:#80808022; }
@@ -2895,6 +2898,7 @@
     const syncClose = installLineClose();
     const inject = () => {
       syncClose();
+      syncDealReminders();
       // Старую плавающую кнопку удаляем: URL сделки сохраняется при переходах Bitrix.
       document.getElementById('s1826-parking-deal-open')?.remove();
       for (const row of document.querySelectorAll(LINES_BUTTONS)) {
@@ -2913,35 +2917,28 @@
         done.className = 's1826p-btn s1826p-done';
         done.title = 'Вставить в поле ответ «пропуск оформлен» (каждый раз другими словами). Сообщение не отправляется.';
         done.textContent = '✅ Пропуск готов';
-        const remind = document.createElement('button');
-        remind.type = 'button';
-        remind.className = 's1826p-btn s1826p-remind';
-        remind.textContent = '🔔 Напомнить о пропусках';
-        remind.title = 'Вставить просьбу прислать данные для пропусков. Повторный клик меняет текст без отправки.';
-        for (const button of [done, remind]) {
-          button.addEventListener('click', event => {
-            event.preventDefault();
-            event.stopPropagation();
-            const scope = row.closest('.bx-imol-content-openlines, .bx-im-content-chat, [data-dialog-id]') || document.body;
-            let area = null;
-            for (let box = row; box; box = box.parentElement) {
-              const fields = [...box.querySelectorAll('textarea:not([disabled]):not([readonly])')]
-                .filter(field => field.getClientRects().length && !field.closest('dialog, .s1826p-panel'));
-              if (fields.length || box === scope) {
-                if (fields.length === 1 && (box !== document.body || fields[0].closest('.bx-imol-textarea, .bx-im-textarea'))) area = fields[0];
-                break;
-              }
+        done.addEventListener('click', event => {
+          event.preventDefault();
+          event.stopPropagation();
+          const scope = row.closest('.bx-imol-content-openlines, .bx-im-content-chat, [data-dialog-id]') || document.body;
+          let area = null;
+          for (let box = row; box; box = box.parentElement) {
+            const fields = [...box.querySelectorAll('textarea:not([disabled]):not([readonly])')]
+              .filter(field => field.getClientRects().length && !field.closest('dialog, .s1826p-panel'));
+            if (fields.length || box === scope) {
+              if (fields.length === 1 && (box !== document.body || fields[0].closest('.bx-imol-textarea, .bx-im-textarea'))) area = fields[0];
+              break;
             }
-            insertPassReply(area, button, button === remind);
-          });
-        }
+          }
+          insertPassReply(area, done, false);
+        });
         const bookingsBtn = document.createElement('button');
         bookingsBtn.type = 'button';
         bookingsBtn.className = 's1826p-btn s1826p-bookings';
         bookingsBtn.title = 'Бронирования на этом клиенте: даты, залы, суммы, стадии';
         bookingsBtn.textContent = '📅 Брони клиента';
         bookingsBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); const p = bookings(); if (p) p.openAt(bookingsBtn); });
-        wrap.append(icon, done, remind, bookingsBtn);
+        wrap.append(icon, done, bookingsBtn);
         shield(wrap);
         row.appendChild(wrap);
       }
@@ -2993,6 +2990,60 @@
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
+  function syncDealReminders() {
+    const deal = /\/crm\/deal\/details\/\d+(?:\/|$)/i.test(location.pathname);
+    if (!deal) {
+      document.querySelectorAll('.s1826p-remind').forEach(button => button.remove());
+      return;
+    }
+    const inputSelector = ':is([data-test-role="message-text-input"], .messageservice-message-editor__content__body) :is([contenteditable="true"], textarea:not(:disabled):not([readonly]))';
+    for (const editor of document.querySelectorAll('.messageservice-message-editor')) {
+      const row = editor.querySelector('.messageservice-message-editor__footer__buttons');
+      if (!row) continue;
+      const fields = editor.querySelectorAll(inputSelector);
+      const old = row.querySelector('.s1826p-remind');
+      if (fields.length !== 1) { old?.remove(); continue; }
+      if (old) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 's1826p-btn s1826p-remind';
+      button.textContent = '🔔 Напомнить о пропусках';
+      button.title = 'Вставить напоминание без отправки. Повторное нажатие меняет формулировку.';
+      button.onclick = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const active = editor.querySelectorAll(inputSelector);
+        if (active.length === 1 && active[0].getClientRects().length) insertPassReply(active[0], button, true);
+      };
+      row.append(button);
+    }
+  }
+
+  // Редактор CRM хранит текст в Lexical. Сохраняем узлы черновика и подстановки клиента.
+  function insertDealText(field, last, text) {
+    const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+    const lexical = page.BX?.UI?.Lexical?.Core;
+    const editor = lexical?.getNearestEditorFromDOMNode?.(field) || field.__lexicalEditor;
+    if (!lexical || !editor?.isEditable() || editor.getRootElement() !== field) return false;
+    let inserted = false;
+    editor.update(() => {
+      const paragraph = lexical.$getRoot().getLastChild();
+      if (!lexical.$isParagraphNode(paragraph)) return;
+      const end = paragraph.getLastChild();
+      if (last && lexical.$isTextNode(end) && end.getTextContent() === last) {
+        end.setTextContent(text);
+      } else {
+        if (end && !lexical.$isLineBreakNode(end) && paragraph.getTextContent()) {
+          paragraph.append(lexical.$createLineBreakNode());
+        }
+        paragraph.append(lexical.$createTextNode(text));
+      }
+      paragraph.selectEnd();
+      inserted = true;
+    }, { discrete: true });
+    return inserted;
+  }
+
   const PASS_REMINDERS = [
     'Здравствуйте! Напоминаем про пропуска в студию. Пришлите, пожалуйста, имена и фамилии всех участников съёмки. Если нужна парковка, укажите полный госномер с регионом.',
     'Здравствуйте! Чтобы мы успели оформить пропуска к вашему приезду, пришлите, пожалуйста, имя и фамилию каждого гостя. Для парковки понадобится полный номер машины с регионом.',
@@ -3005,21 +3056,32 @@
   let lastRunCount = 1; // число гостей в последнем запуске
   async function insertPassReply(area, button, reminder) {
     const pool = reminder ? PASS_REMINDERS : (lastRunCount > 1 ? DONE_MANY : DONE_ONE);
-    const key = dialogKey();
+    const key = reminder ? location.pathname : dialogKey();
     const previous = draftReplies.get(area || button);
     const last = previous?.key === key ? previous.text : '';
     const text = pickDoneMessage(donePool(pool, new Date().getHours()), last);
-    draftReplies.set(area || button, { key, text });
+    if (reminder && area?.isContentEditable) {
+      try {
+        if (insertDealText(area, last, text)) {
+          draftReplies.set(area, { key, text });
+          return;
+        }
+      } catch (_) { /* недоступен редактор страницы */ }
+      area = null;
+    }
     if (!area) {
+      draftReplies.set(button, { key, text });
       try {
         await navigator.clipboard.writeText(text);
         button.title = 'Ответ скопирован, вставьте ⌘V / Ctrl+V';
         showCopied(button, text);
       } catch {
         button.title = 'Не удалось скопировать ответ';
+        if (reminder) window.prompt('Скопируйте напоминание вручную', text);
       }
       return;
     }
+    draftReplies.set(area, { key, text });
     const value = placeDoneMessage(area.value, last, text);
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
     setter.call(area, value);

@@ -27,19 +27,66 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
       window.sent = 0;
       document.addEventListener('submit', event => { event.preventDefault(); window.sent++; });
     });
+    await page.locator('.s1826p-done').click();
+    assert.ok((await area.inputValue()).startsWith('Мой текст\n'));
+    assert.equal(await remind.count(), 0);
+    const lineDraft = await area.inputValue();
+    await page.evaluate(() => {
+      history.replaceState(null, '', '/crm/deal/details/123/');
+      document.body.insertAdjacentHTML('beforeend', `
+        <textarea id="comment">Комментарий</textarea>
+        <form class="messageservice-message-editor">
+          <div data-test-role="message-text-input"><textarea id="draft">Мой текст</textarea></div>
+          <div class="messageservice-message-editor__footer">
+            <div class="messageservice-message-editor__footer__buttons"><button>Отправить</button><button>Отмена</button></div>
+            <div>Отправим сообщение</div>
+          </div>
+        </form>`);
+    });
+    const draft = page.locator('#draft');
     await remind.click();
-    const first = await area.inputValue();
+    assert.equal(await remind.evaluate(el => el.previousElementSibling.textContent), 'Отмена');
+    const first = await draft.inputValue();
     assert.match(first, /^Мой текст\n.*пропуск.*регион/i);
     await remind.click();
-    const second = await area.inputValue();
+    const second = await draft.inputValue();
     assert.notEqual(first, second);
     assert.equal(second.split('\n').length, 2);
     assert.ok(second.startsWith('Мой текст\n'));
-    await page.locator('.s1826p-done').click();
-    assert.doesNotMatch(await area.inputValue(), /регион/);
-    await area.fill('Мой черновик');
+    await draft.fill('Мой черновик');
     await remind.click();
-    assert.ok((await area.inputValue()).startsWith('Мой черновик\n'));
+    assert.ok((await draft.inputValue()).startsWith('Мой черновик\n'));
+    if (process.env.LEXICAL_JS) {
+      // Lexical 0.28.0, путь к Lexical.dev.js
+      const lexical = require('node:fs').readFileSync(process.env.LEXICAL_JS, 'utf8');
+      await page.addScriptTag({ content: '(function(exports){' + lexical + '})(window.L={});' });
+      await page.evaluate(() => {
+        window.BX = { UI: { Lexical: { Core: L } } };
+        document.querySelector('#draft').outerHTML = '<div id="rich" contenteditable="true"></div>';
+        const editor = window.editor = L.createEditor();
+        editor.setRootElement(document.querySelector('#rich'));
+        editor.registerUpdateListener(({ editorState }) => {
+          window.message = editorState.read(() => L.$getRoot().getTextContent());
+        });
+        editor.update(() => {
+          L.$getRoot().clear().append(L.$createParagraphNode().append(L.$createTextNode('Черновик')));
+        }, { discrete:true });
+      });
+      await remind.click();
+      const rich = await page.evaluate(() => window.message);
+      assert.match(rich, /^Черновик\n.*пропуск.*регион/i);
+      await remind.click();
+      const next = await page.evaluate(() => window.message);
+      assert.notEqual(next, rich);
+      assert.equal(next.split('\n').length, 2);
+      await page.evaluate(() => window.editor.update(() => {
+        L.$getRoot().clear().append(L.$createParagraphNode());
+      }, { discrete:true }));
+      await remind.click();
+      assert.match(await page.evaluate(() => window.message), /^(Здравствуйте|Добрый).*пропуск.*регион/i);
+    }
+    assert.equal(await page.locator('#comment').inputValue(), 'Комментарий');
+    assert.equal(await page.locator('.bx-imol-content-openlines textarea').inputValue(), lineDraft);
     assert.equal(await page.evaluate(() => window.sent), 0);
     const buttons = page.locator('.s1826p-message-copy');
     await buttons.first().waitFor();
@@ -69,6 +116,6 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     await buttons.waitFor({ state: 'detached' });
     assert.equal(await page.locator('.s1826p-copy-notice').count(), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS', engine, 'lines only, copy on click, edits, history, clipboard refusal');
+    console.log('PASS', engine, 'deal reminder, draft, no send, copy on click, edits, history, clipboard refusal');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
