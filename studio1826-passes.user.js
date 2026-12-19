@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.8.1 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.9.0 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.8.1
+// @version      1.9.0
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.8.1';
+  const VERSION = '1.9.0';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -528,8 +528,34 @@
     return pool.find((m) => m !== last) || pool[0];
   }
 
+  // Только самостоятельные тройки цифр и полные госномера, без телефонов и сумм.
+  function parkingNumbers(comment) {
+    const text = String(comment || '').replace(/[А-ЯЁA-Z]\s*(\d{3})\s*[А-ЯЁA-Z]{2}(?:\s*\d{2,3})?/gi, ' $1 ');
+    return [...new Set([...text.matchAll(/(?<![\d])\b(\d{3})\b(?![\d])/g)].map(m => m[1]))];
+  }
+
+  function parkingCharge(ms) {
+    const hours = Math.floor(ms / 3600000) + (ms % 3600000 > 15 * 60000 ? 1 : 0);
+    return { hours, amount: hours * 150 };
+  }
+
+  function parkingReport(rows, day) {
+    let totalMs = 0, totalAmount = 0, totalHours = 0;
+    const lines = [`Парковка за ${day}. Тариф 150 ₽/ч.`];
+    let incomplete = false;
+    for (const row of rows) {
+      if (row.error) { lines.push(`${row.number}: ${row.error}`); incomplete = true; continue; }
+      const charge = parkingCharge(row.ms);
+      totalMs += row.ms; totalAmount += charge.amount; totalHours += charge.hours;
+      lines.push(`${row.number}: ${formatDuration(row.ms)}${row.inside ? ' (машина ещё на парковке)' : ''} → ${charge.hours} ч × 150 ₽ = ${charge.amount} ₽`);
+    }
+    lines.push(`${incomplete ? 'Подытог по найденным машинам' : 'Итого'}: ${formatDuration(totalMs)}; к оплате ${totalHours} ч — ${totalAmount} ₽.`);
+    lines.push('Остаток свыше 15 минут округляется до следующего часа.');
+    return lines.join('\n');
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
+    module.exports = { parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
       apiPeriod, parseApiTime, dayBounds, guestCoversDay, matchingPasses, eventKind, parkedTime, formatDuration, guestsForRow, pageWorldCode, pickDoneMessage, donePool, placeDoneMessage, hallFromProducts, bxDateTime, dealSummary, dealLine, sortDeals, VERSION };
     return;
   }
@@ -947,6 +973,7 @@
     const save = (r) => store.set(`result:${job.id}`, r);
     try {
       await save({ done: false, started: true, results: {}, stage: 'Авангард: работаю в открытой вкладке' });
+      if (job.kind === 'parking') { await save({ done: true, text: await calculateParking(job) }); return; }
       const problem = await checkAvanguard(job.from);
       if (problem) { await save({ done: true, results: {}, error: `Авангард: ${problem}` }); return; }
       document.title = `⏳ Пропуска… ${title}`;
@@ -1004,6 +1031,11 @@
         }
         rememberUrl();
         await save({ ...prev, done: false, stage: 'Авангард: вход есть, проверяю связь' });
+        if (job.kind === 'parking') {
+          try { await save({ done: true, text: await calculateParking(job) }); }
+          catch (e) { await save({ done: true, error: e.message }); }
+          return;
+        }
         const problem = await checkAvanguard(job.from);
         if (problem) { await save({ ...prev, done: true, error: `Авангард: ${problem}` }); return; }
         document.title = '⏳ Пропуска… ' + document.title;
@@ -1412,7 +1444,93 @@
   // Окно ввода перерисовывается при смене диалога, поэтому следим за страницей и вставляем заново.
   const LINES_BUTTONS = '.bx-imol-textarea-buttons';
 
+  async function parkingPages(path, params) {
+    const rows = [];
+    for (let page = 1, pages = 1; page <= pages; page++) {
+      if (page > 100) throw new Error('Слишком много страниц: расчёт остановлен, чтобы не выдать неполный итог');
+      const data = await api(`${path}?${new URLSearchParams({ ...params, pageIndex: String(page), pageSize: '500' })}`);
+      if (!data || !Array.isArray(data.result) || data.error) throw new Error('Не удалось получить полный список из Авангарда');
+      pages = Number(data.paginator && data.paginator.totalPages) || 1;
+      rows.push(...data.result);
+    }
+    return rows;
+  }
+
+  async function calculateParking(job) {
+    const start = Date.parse(`${job.from}T00:00:00+03:00`);
+    const end = start + 86400000 - 1;
+    const until = Math.min(end + 1, Date.now());
+    if (until <= start) throw new Error('Эта дата ещё не наступила');
+    const period = { dateStart: new Date(start).toISOString(), dateFinish: new Date(end).toISOString() };
+    const logs = await parkingPages('log/access', { subjectAccountId: accountId(), entityType: 'guest',
+      start: new Date(start - 86400000).toISOString(), finish: period.dateFinish });
+    const rows = [];
+    for (const number of job.numbers) {
+      const guests = await parkingPages('guests', { accountId: accountId(), ...period, search: number,
+        mine: 'false', onlyCars: 'true', showArchived: 'true', sort: '' });
+      const matches = guests.filter(g => String(g.carNumber || '').replace(/[^0-9]/g, '') === number);
+      const plates = new Set(matches.map(g => plateKey(g.carNumber, g.carRegion)));
+      if (!matches.length) { rows.push({ number, error: 'номер не найден' }); continue; }
+      if (plates.size > 1) { rows.push({ number, error: 'найдено несколько машин с такими цифрами — уточните полный номер' }); continue; }
+      const ids = new Set(matches.map(g => String(g.id)));
+      const events = logs.filter(e => ids.has(String(e.entity && e.entity.id)));
+      const time = parkedTime(events, start, until);
+      if (!time.seen) { rows.push({ number, error: 'нет въездов/выездов для расчёта' }); continue; }
+      rows.push({ number: [...plates][0], ...time });
+    }
+    return parkingReport(rows, job.from);
+  }
+
+  let parkingBusy = false;
+  async function requestParking(event) {
+    if (parkingBusy) return;
+    let request;
+    try { request = JSON.parse(event.detail); } catch (_) { return; }
+    const numbers = parkingNumbers(request.comment);
+    const dialog = document.createElement('dialog');
+    dialog.style.cssText = 'width:560px;max-width:90vw;padding:20px;border:1px solid #ccc;border-radius:12px;';
+    const output = document.createElement('textarea');
+    output.style.cssText = 'width:100%;height:280px;box-sizing:border-box;';
+    output.readOnly = true;
+    const copy = document.createElement('button'); copy.textContent = 'Скопировать для чата'; copy.disabled = true;
+    copy.onclick = async () => { try { await navigator.clipboard.writeText(output.value); copy.textContent = 'Скопировано'; } catch (_) { output.focus(); output.select(); copy.textContent = 'Нажмите ⌘C / Ctrl+C'; } };
+    const close = document.createElement('button'); close.textContent = 'Закрыть'; close.onclick = () => dialog.close();
+    dialog.append(output, copy, close); document.body.append(dialog); dialog.showModal();
+    dialog.addEventListener('close', () => dialog.remove());
+    if (!numbers.length) { output.value = 'В комментарии нет номеров машин. Укажите три цифры номера, например 123, либо полный госномер.'; return; }
+    parkingBusy = true;
+    let tab;
+    try {
+      const current = await store.get('job', null);
+      if (current) {
+        const result = await store.get(`result:${current.id}`, {});
+        if (!result.done && Date.now() - current.createdAt < 120000) throw new Error('Авангард выполняет предыдущее задание. Дождитесь завершения.');
+      }
+      const job = { kind: 'parking', id: 'parking-' + Date.now().toString(36), numbers, from: request.day, createdAt: Date.now(), target: 'existing' };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(job.from)) throw new Error('Не удалось определить дату расписания');
+      output.value = 'Ищу машины в Авангарде…';
+      await store.set('job', job);
+      const started = Date.now(); let opened = false;
+      while (Date.now() - started < 90000) {
+        const result = await store.get(`result:${job.id}`, {});
+        if (result.done) { if (result.error) throw new Error(result.error); output.value = result.text; copy.disabled = false; return; }
+        if (!opened && Date.now() - started > 8000) {
+          const pending = await store.get('job', null);
+          if (pending && pending.id === job.id && !pending.taken) {
+            await store.set('job', { ...job, target: 'new', createdAt: Date.now() });
+            tab = await openBackgroundTab(`${await store.get('guestsUrl', DEFAULT_GUESTS_URL)}#s1826-job=${job.id}`);
+          }
+          opened = true;
+        }
+        await sleep(500);
+      }
+      throw new Error('Авангард не ответил. Проверьте вход и включённый скрипт пропусков.');
+    } catch (e) { output.value = e.message; }
+    finally { parkingBusy = false; if (tab && tab.close) tab.close(); }
+  }
+
   function bitrixMain() {
+    window.addEventListener('s1826-parking-request', requestParking);
     addStyle(PANEL_CSS + `
       .s1826p-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; margin-left: 6px; padding: 0 10px;
         border: 1px solid rgba(31,111,235,.35); border-radius: 12px; background: rgba(31,111,235,.08); color: #1f6feb;

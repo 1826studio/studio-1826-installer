@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.14.1 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.14.2 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.14.1
+// @version      5.14.2
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.14.1';
+    const VERSION = '5.14.2';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -4902,7 +4902,23 @@
                 if (hasFon) top.appendChild(iconBadge('bg', 'Фон'));
                 if (hasEquipment) top.appendChild(iconBadge('lamp', 'Оборудование', mode === 'icon' ? info.equipment.length : 0));
                 if (hasCoffee) top.appendChild(iconBadge('coffee', 'Кофе (в комментарии)'));
-                if (hasParking) top.appendChild(iconBadge('car', 'Парковка'));
+                if (hasParking) {
+                    const car = iconBadge('car', 'Рассчитать парковку по номерам из комментария');
+                    car.style.pointerEvents = 'auto';
+                    car.style.cursor = 'pointer';
+                    car.setAttribute('role', 'button');
+                    car.tabIndex = 0;
+                    const calculate = event => {
+                        event.preventDefault(); event.stopPropagation();
+                        const comment = parseCard(card).comment;
+                        const day = calendarDayIso(readSelectedDate(document));
+                        window.dispatchEvent(new CustomEvent('s1826-parking-request', { detail: JSON.stringify({ comment, day }) }));
+                    };
+                    car.addEventListener('pointerdown', event => event.stopPropagation());
+                    car.addEventListener('click', calculate);
+                    car.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') calculate(event); });
+                    top.appendChild(car);
+                }
                 if (hasFrame) top.appendChild(iconBadge('frame', 'Рама'));
                 if (hasPet) top.appendChild(iconBadge('paw', 'Питомец'));
 
