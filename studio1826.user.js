@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.14.4 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.15.0 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.14.4
+// @version      5.15.0
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.14.4';
+    const VERSION = '5.15.0';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -2733,7 +2733,7 @@
      */
     const MAX_REQUEST_SIZE = 512 * 1024;
 
-    function requestBookingParking(comment, day) {
+    function requestBookingParking(comment, day, booking) {
         const id = 'parking-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
         const notice = document.createElement('div');
         notice.style.cssText = 'position:fixed;z-index:2147483647;bottom:20px;left:20px;max-width:420px;padding:14px;background:white;color:#222;border:1px solid #ccc;border-radius:10px;font:14px system-ui;pointer-events:auto;';
@@ -2748,10 +2748,10 @@
         window.addEventListener('message', receive);
         const timer = setTimeout(() => {
             window.removeEventListener('message', receive);
-            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.10.0, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
+            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.11.0, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
             notice.addEventListener('click', () => notice.remove(), { once: true });
         }, 3000);
-        window.top.postMessage(encodeRequest({ type: 'STUDIO1826_PARKING_REQUEST', id, comment, day }), MAIN_ORIGIN);
+        window.top.postMessage(encodeRequest({ type: 'STUDIO1826_PARKING_REQUEST', id, comment, day, booking }), MAIN_ORIGIN);
     }
 
     function encodeRequest(message) {
@@ -4953,7 +4953,7 @@
                         event.preventDefault(); event.stopPropagation();
                         const comment = parseCard(card).comment;
                         const day = calendarDayIso(readSelectedDate(document));
-                        requestBookingParking(comment, day);
+                        requestBookingParking(comment, day, { hall: parseCard(card).hallFull, start: timingMap.get(card)?.start ?? null });
                     };
                     for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick']) {
                         car.addEventListener(type, event => event.stopPropagation());

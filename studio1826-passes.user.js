@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.10.0 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.11.0 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.10.0
+// @version      1.11.0
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.10.0';
+  const VERSION = '1.11.0';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -539,6 +539,53 @@
     return { hours, amount: hours * 150 };
   }
 
+  const PARKING_CATALOG = { id: 65593, name: 'Парковка (1 час) (П)', measureCode: 796 };
+  const isParkingRow = row => /^Парковка(?:\s|\()/i.test(String(row.PRODUCT_NAME || '').trim());
+
+  function parkingReconciliation(products, report) {
+    if (!Array.isArray(products) || !Array.isArray(report.rows)) throw new Error('Не получен полный список товаров или машин');
+    const total = parkingTotals(report.rows);
+    let bookedHours = 0, bookedAmount = 0;
+    for (const row of products.filter(isParkingRow)) {
+      const qty = Number(row.QUANTITY), price = Number(row.PRICE);
+      if (!Number.isFinite(qty) || qty < 0 || !Number.isFinite(price) || price < 0) throw new Error('Некорректные часы или цена парковки в товарах');
+      bookedHours += qty; bookedAmount += qty * price;
+    }
+    const deltaHours = Math.max(0, Math.round((total.hours - bookedHours) * 1000) / 1000);
+    return { bookedHours, bookedAmount, requiredHours: total.hours, requiredAmount: total.amount,
+      deltaHours, deltaAmount: deltaHours * 150, excessHours: Math.max(0, bookedHours - total.hours), complete: !total.incomplete };
+  }
+
+  function parkingDealMatches(deal, request) {
+    const start = bxDateTime(deal.UF_CRM_DATETIME_START);
+    const comment = String(deal.COMMENTS || '').replace(/<[^>]*>/g, ' ');
+    return start && start.iso === request.day && deal.CURRENCY_ID === 'RUB' && String(deal.UF_CRM_1726582733243) === '111' &&
+      !/^(?:C\d+:)?(LOSE|APOLOGY)$/.test(String(deal.STAGE_ID)) && deal.STAGE_SEMANTIC_ID !== 'F' &&
+      parkingNumbers(request.comment).every(number => parkingNumbers(comment).includes(number));
+  }
+
+  // Добавляем отдельную строку: другие товары, скидки и существующие строки не перезаписываются.
+  async function addMissingParking(rest, dealId, request, report, expectedProducts) {
+    if (!/^\d+$/.test(String(dealId))) throw new Error('Не выбрана бронь');
+    const deal = await rest('crm.deal.get', { id: dealId });
+    if (!parkingDealMatches(deal, request)) throw new Error('Дата, номера, валюта или статус брони изменились — выполните сверку заново');
+    const products = await rest('crm.deal.productrows.get', { id: dealId });
+    const plan = parkingReconciliation(products, report);
+    if (!plan.complete) throw new Error('Не все машины рассчитаны — добавление заблокировано');
+    if (JSON.stringify(products) !== JSON.stringify(expectedProducts)) throw new Error('Товары изменились после сверки. Нажмите «Обновить сверку»');
+    if (!plan.deltaHours) return { products, plan, added: 0 };
+    const product = await rest('crm.product.get', { id: PARKING_CATALOG.id });
+    if (!product || product.NAME !== PARKING_CATALOG.name || product.ACTIVE === 'N') throw new Error('Не найден действующий товар «Парковка (1 час) (П)»');
+    await rest('crm.item.productrow.add', { fields: { ownerId: Number(dealId), ownerType: 'D', productId: PARKING_CATALOG.id,
+      price: 150, quantity: plan.deltaHours, measureCode: PARKING_CATALOG.measureCode, taxIncluded: 'N', discountRate: 0 } });
+    const saved = await rest('crm.deal.productrows.get', { id: dealId });
+    const after = parkingReconciliation(saved, report);
+    if (after.bookedHours !== plan.bookedHours + plan.deltaHours || Math.abs(after.bookedAmount - plan.bookedAmount - plan.deltaAmount) > .01) {
+      throw new Error('Не удалось подтвердить результат записи. Проверьте товары брони; автоматически повторять запись не нужно');
+    }
+    return { products: saved, plan: after, added: plan.deltaHours };
+  }
+
   function parkingStamp(value) {
     return new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(value)) + ' МСК';
   }
@@ -577,7 +624,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
+    module.exports = { parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
       apiPeriod, parseApiTime, dayBounds, guestCoversDay, matchingPasses, eventKind, parkedTime, formatDuration, guestsForRow, pageWorldCode, pickDoneMessage, donePool, placeDoneMessage, hallFromProducts, bxDateTime, dealSummary, dealLine, sortDeals, VERSION };
     return;
   }
@@ -1539,8 +1586,91 @@
     dialog#s1826-parking-board th:last-child { text-align:right; }
     dialog#s1826-parking-board .parking-copy-text { width:100%; height:170px; margin-top:12px; padding:10px; background:transparent; color:inherit; border:1px solid #8886; border-radius:6px; font:inherit; }
     dialog#s1826-parking-board .parking-copy-text[hidden] { display:none; }
+    dialog#s1826-parking-board .parking-reconcile { margin-top:18px; border-top:1px solid #8883; padding-top:4px; }
+    dialog#s1826-parking-board .parking-deal-select { width:100%; min-width:0; padding:8px; border:1px solid #8885; border-radius:6px; background:transparent; color:inherit; font:inherit; }
+    dialog#s1826-parking-board .parking-deal-select option { background:#fff; color:#333; }
+    dialog#s1826-parking-board .parking-reconcile .eq-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+    dialog#s1826-parking-board .parking-reconcile a { display:block; }
+    dialog#s1826-parking-board .parking-reconcile a[hidden] { display:none; }
     dialog#s1826-parking-board .parking-legacy { white-space:pre-wrap; margin-top:16px; }
   `;
+
+  async function attachParkingReconciliation({ dialog, request, report, output, make }) {
+    const section = make('section', 'parking-reconcile');
+    section.setAttribute('aria-label', 'Сверка с товарами');
+    const title = make('div', 's-title', 'Сверка с товарами бронирования');
+    const select = make('select', 'parking-deal-select'); select.setAttribute('aria-label', 'Бронирование для сверки');
+    const placeholder = make('option', '', 'Выберите бронирование…'); placeholder.value = ''; select.append(placeholder);
+    const summary = make('div', 's-muted', 'Ищу бронирование…'); summary.setAttribute('role', 'status');
+    const actions = make('div', 'eq-actions');
+    const refresh = make('button', 's-textbtn', 'Обновить сверку'); refresh.type = 'button'; refresh.disabled = true;
+    const sync = make('button', 's-textbtn', 'Добавить недостающие часы'); sync.type = 'button'; sync.disabled = true;
+    const link = make('a', 's-muted', 'Открыть бронь'); link.target = '_blank'; link.rel = 'noopener'; link.hidden = true;
+    actions.append(refresh, sync); section.append(title, select, summary, link, actions);
+    dialog.querySelector('.parking-results').append(section);
+    let products = null, selectedId = '', loading = false, writeUncertain = false;
+    const render = (rows, message = '') => {
+      const plan = parkingReconciliation(rows, report);
+      const text = `В товарах: ${plan.bookedHours} ч · ${plan.bookedAmount} ₽. По Авангарду: ${plan.requiredHours} ч · ${plan.requiredAmount} ₽. ` +
+        (!plan.complete ? 'Данные по машинам неполные — добавление недоступно.' : plan.deltaHours ? `Нужно добавить: ${plan.deltaHours} ч · ${plan.deltaAmount} ₽.` : plan.excessHours ? `Уже добавлено больше на ${plan.excessHours} ч. Проверьте вручную.` : 'Парковка в товарах совпадает с расчётом.');
+      summary.textContent = message ? message + ' ' + text : text;
+      sync.textContent = plan.deltaHours ? `Добавить ${plan.deltaHours} ч · ${plan.deltaAmount} ₽` : plan.excessHours ? 'Добавление не требуется' : 'Парковка синхронизирована';
+      sync.disabled = !plan.complete || !plan.deltaHours || loading || writeUncertain;
+      output.value = report.text + `\n\nСверка с бронью №${selectedId}:\n` + text;
+    };
+    const read = async () => {
+      const id = select.value;
+      if (loading || !id) return;
+      loading = true; sync.disabled = true; refresh.disabled = true; select.disabled = true;
+      try {
+        const deal = await bitrixRest('crm.deal.get', { id });
+        if (!parkingDealMatches(deal, request)) throw new Error('Бронь не соответствует дате или номерам парковки');
+        products = await bitrixRest('crm.deal.productrows.get', { id }); selectedId = id;
+        link.href = `/crm/deal/details/${id}/`; link.hidden = false;
+        render(products);
+      } catch (e) { products = null; selectedId = ''; summary.textContent = e.message; }
+      finally { loading = false; refresh.disabled = false; select.disabled = false; if (products) render(products); }
+    };
+    refresh.onclick = read;
+    select.onchange = () => { products = null; selectedId = ''; sync.disabled = true; link.hidden = true; output.value = report.text; if (select.value) read(); };
+    sync.onclick = async () => {
+      if (loading || !products || !selectedId || writeUncertain) return;
+      loading = true; sync.disabled = true; refresh.disabled = true; select.disabled = true;
+      const id = selectedId;
+      try {
+        const execute = () => addMissingParking(bitrixRest, id, request, report, products);
+        const result = navigator.locks ? await navigator.locks.request(`s1826-parking-${id}`, execute) : await execute();
+        products = result.products; loading = false;
+        render(products, result.added ? `Добавлено ${result.added} ч · ${result.added * 150} ₽.` : 'Недостающих часов нет.');
+      } catch (e) {
+        writeUncertain = true;
+        summary.textContent = `${e.message}. Проверьте товары и откройте расчёт заново перед повторной записью.`;
+      } finally { loading = false; refresh.disabled = false; select.disabled = false; }
+    };
+    try {
+      let deals = [];
+      if (request.dealId) deals = [await bitrixRest('crm.deal.get', { id: request.dealId })];
+      else {
+        const start = Date.parse(`${request.day}T00:00:00+03:00`);
+        for (let offset = 0; offset < 1000; offset += 50) {
+          const page = await bitrixRest('crm.deal.list', { filter: { '>=UF_CRM_DATETIME_START': new Date(start).toISOString(), '<UF_CRM_DATETIME_START': new Date(start + 86400000).toISOString() },
+            select: [...DEAL_SELECT, 'COMMENTS', 'CURRENCY_ID', 'STAGE_SEMANTIC_ID'], order: { ID: 'ASC' }, start: offset });
+          if (!Array.isArray(page)) throw new Error('Не удалось загрузить список броней');
+          deals.push(...page);
+          if (page.length < 50) break;
+          if (offset >= 950) throw new Error('Слишком много броней для автоматической сверки');
+        }
+      }
+      const matches = deals.filter(d => parkingDealMatches(d, request));
+      for (const deal of matches) {
+        const info = dealSummary(deal, request.day);
+        const option = make('option', '', `№${info.id} · ${info.time} · ${info.hall} · ${info.title}`);
+        option.value = info.id; select.append(option);
+      }
+      if (matches.length === 1) { select.value = String(matches[0].ID); await read(); }
+      else summary.textContent = matches.length ? 'Несколько броней с такими номерами. Выберите нужную.' : 'Бронирование с такими номерами на выбранную дату не найдено.';
+    } catch (e) { summary.textContent = `Сверка недоступна: ${e.message}`; }
+  }
 
   let parkingBusy = false;
   async function requestParking(event) {
@@ -1646,7 +1776,9 @@
       const started = Date.now(); let opened = false;
       while (Date.now() - started < 90000) {
         const result = await store.get(`result:${job.id}`, {});
-        if (result.done) { if (result.error) throw new Error(result.error); showResult(result); copy.disabled = false; return; }
+        if (result.done) { if (result.error) throw new Error(result.error); showResult(result); copy.disabled = false;
+          if (Array.isArray(result.rows)) await attachParkingReconciliation({ dialog, request, report: result, output, make });
+          return; }
         if (!opened && Date.now() - started > 8000) {
           const pending = await store.get('job', null);
           if (pending && pending.id === job.id && !pending.taken) {
@@ -1687,6 +1819,27 @@
     const bookings = () => bk || (bk = createBookingsPanel());
 
     const inject = () => {
+      const match = /^\/crm\/deal\/details\/(\d+)\//.exec(location.pathname);
+      if (match && window === window.top && !document.getElementById('s1826-parking-deal-open')) {
+        const open = document.createElement('button'); open.id = 's1826-parking-deal-open';
+        open.type = 'button'; open.textContent = '🚗 Сверить парковку';
+        open.style.cssText = 'position:fixed;right:24px;bottom:80px;z-index:999999;padding:10px 14px;border:1px solid #dfe3e8;border-radius:8px;background:#fff;color:#333;font:600 13px system-ui;cursor:pointer;box-shadow:0 5px 24px #0002;';
+        shield(open); document.body.append(open);
+        open.onclick = async () => {
+          if (open.disabled) return;
+          open.disabled = true;
+          try {
+            const current = /^\/crm\/deal\/details\/(\d+)\//.exec(location.pathname);
+            if (!current) throw new Error('Откройте карточку бронирования');
+            const deal = await bitrixRest('crm.deal.get', { id: current[1] });
+            const date = bxDateTime(deal.UF_CRM_DATETIME_START);
+            if (!date) throw new Error('В брони нет даты');
+            await requestParking({ detail: JSON.stringify({ comment: String(deal.COMMENTS || '').replace(/<[^>]*>/g, ' '), day: date.iso, dealId: current[1] }) });
+          } catch (e) { open.textContent = '🚗 ' + e.message; }
+          finally { open.disabled = false; }
+        };
+      }
+      if (!match) document.getElementById('s1826-parking-deal-open')?.remove();
       for (const row of document.querySelectorAll(LINES_BUTTONS)) {
         if (row.querySelector('.s1826p-btn')) continue;
         const wrap = document.createElement('span');
