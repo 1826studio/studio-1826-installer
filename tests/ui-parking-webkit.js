@@ -35,10 +35,22 @@ const { webkit } = require('playwright');
     })));
     assert.equal(popups.length, 0);
     await page.getByText('Подтвердить и рассчитать').click();
+    await page.getByText('Показать Авангард').waitFor();
     await page.locator('.s-payout').filter({ hasText: '300 ₽' }).waitFor();
     assert.equal(store.get('job').requireMarker, true);
     assert.equal(popups.length, 1);
     assert.ok(popups[0].isClosed());
+    assert.deepEqual(methods, ['GET', 'GET']);
+    await page.getByText('Закрыть', { exact: true }).click();
+    store.set('job', { id: 'busy', createdAt: Date.now() });
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('s1826-parking-request', {
+      detail: JSON.stringify({ comment: 'А123ВС777', day: '2025-12-19' })
+    })));
+    await page.getByText('Подтвердить и рассчитать').click();
+    await page.getByText('Авангард выполняет предыдущее задание', { exact: false }).waitFor();
+    assert.equal(store.get('job').id, 'busy');
+    assert.equal(popups.length, 2);
+    if (!popups[1].isClosed()) await popups[1].waitForEvent('close', { timeout: 2500 });
     assert.deepEqual(methods, ['GET', 'GET']);
     assert.deepEqual(errors, []);
     console.log('PASS WebKit: approval, temporary tab, parking 76 min = 300 RUB, GET only, tab closed');
