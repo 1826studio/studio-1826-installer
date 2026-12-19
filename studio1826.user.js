@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.16.0 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.16.1 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.16.0
+// @version      5.16.1
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,15 +14,13 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.16.0';
+    const VERSION = '5.16.1';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
     const TOAST_ID = 'studio1826-toast-v3';
     const BOOKING_STYLE_ID = 'studio1826-booking-style-v3';
     const PANEL_ID = 'studio1826-panel-v3';
-    const NOTES_ID = 'studio1826-notes';
-    const NOTES_KEY = 'studio1826.notes';
     const MESSAGE_TYPE = 'STUDIO1826_V3_DATA';
     const REQUEST_TYPE = 'STUDIO1826_V3_REQUEST';
     const DIAG_TYPE = 'STUDIO1826_V3_DIAG';
@@ -558,38 +556,6 @@
             }
         `,
         panel: `
-            /* 5.6.5: заметки под «Помещениями» — карточка в стиле соседних блоков колонки. */
-            #${NOTES_ID} {
-                box-sizing: border-box;
-                margin-top: 12px;
-                padding: 12px 14px 14px;
-                border-radius: 12px;
-                background: #fff;
-                box-shadow: 0 1px 2px #0000000f;
-                font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-                color: #333;
-            }
-            #${NOTES_ID} .s26-notes-title { margin-bottom: 8px; font-size: 13px; color: #6a737f; }
-            #${NOTES_ID} textarea {
-                box-sizing: border-box;
-                display: block;
-                width: 100%;
-                min-height: 160px;
-                padding: 8px 10px;
-                border: 1px solid #dfe3e8;
-                border-radius: 8px;
-                background: #fbfcfd;
-                color: inherit;
-                font: inherit;
-                resize: vertical;
-                outline: none;
-            }
-            #${NOTES_ID} textarea:focus { border-color: #2fc6f6; background: #fff; }
-            #${NOTES_ID}.s26-notes-flash { animation: s26-notes-flash .65s ease-in-out 4; }
-            @keyframes s26-notes-flash {
-                0%, 100% { box-shadow: 0 1px 2px #0000000f; }
-                50% { box-shadow: 0 0 0 4px #f59e0b, 0 0 18px #f59e0b99; }
-            }
             #${PANEL_ID} {
                 position: fixed;
                 z-index: 999998;
@@ -2750,7 +2716,7 @@
         window.addEventListener('message', receive);
         const timer = setTimeout(() => {
             window.removeEventListener('message', receive);
-            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.12.0, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
+            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.12.1, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
             notice.addEventListener('click', () => notice.remove(), { once: true });
         }, 3000);
         window.top.postMessage(encodeRequest({ type: messageType, id, comment, day, booking, branch: kind === 'daily-passes' ? 'P' : undefined }), MAIN_ORIGIN);
@@ -2785,7 +2751,7 @@
     const STAGE_STYLE_ID = 'studio1826-stage-style-v32';
     const FEATURE_KEYS = [
         'compactCards', 'reuse', 'fonHighlight', 'copyButton',
-        'hoverFocus', 'borders', 'handoff', 'aliases', 'arrows', 'moveArrows', 'stripes', 'notes',
+        'hoverFocus', 'borders', 'handoff', 'aliases', 'arrows', 'moveArrows', 'stripes',
         'badgeText', 'badgeDark', 'priceLabels', 'centerNames', 'balanceAlert'
     ];
 
@@ -2796,7 +2762,6 @@
     const FEATURE_DEFAULTS = {
         compactCards: true, reuse: true, fonHighlight: true, copyButton: true, hoverFocus: true,
         borders: true, handoff: true, aliases: true, arrows: true, moveArrows: true, stripes: false, balanceAlert: true,
-        notes: true, /* 5.6.5: заметки под «Помещениями» */
         badgeText: false, /* 5.6.8: надписи вместо значков */
         badgeDark: false, /* 5.6.8: тёмные значки */
         priceLabels: true, /* 5.6.8: суммы «7 500₽ | 0.00₽» на карточках */
@@ -2910,7 +2875,7 @@
     /* 5.9.0: готовый набор настроек «Тема 1» (кнопка в Настройках → «Резервная копия»). */
     const THEME_1_FEATURES = {
         compactCards: true, reuse: true, fonHighlight: true, copyButton: true, hoverFocus: true,
-        borders: true, handoff: true, aliases: true, arrows: true, moveArrows: true, stripes: true, notes: true,
+        borders: true, handoff: true, aliases: true, arrows: true, moveArrows: true, stripes: true,
         badgeText: false, badgeDark: true, priceLabels: false, centerNames: true,
         font: 'monospace', fontSize: 15, fontWeight: '700', fontStyle: '',
         colors: {
@@ -4334,7 +4299,7 @@
                 node.id = OFF_STYLE_ID;
                 node.textContent = 'html.s26-off .s26-badges, html.s26-off .booking-copy-button, html.s26-off .s26-handoff,' +
                     ' html.s26-off .s26-arrows, html.s26-off .s26-moves, html.s26-off .s26-tiles, html.s26-off .s26-hall-eq, html.s26-off .s26-icons,' +
-                    ' html.s26-off #' + PANEL_ID + ', html.s26-off #' + NOTES_ID + ' { display: none !important; }';
+                    ' html.s26-off #' + PANEL_ID + ' { display: none !important; }';
                 (document.head || document.documentElement).appendChild(node);
             }
         }
@@ -6352,41 +6317,32 @@
             });
         }
 
-        /*
-         * 5.6.5: заметки под блоком «Помещения» в правой колонке календаря (Илья). Блок ищется по заголовку,
-         * заметки вставляются следом за его карточкой. Текст хранится в localStorage окна календаря
-         * (на этом компьютере и в этом браузере). Bitrix может перерисовать колонку — тик возвращает узел.
-         */
-        let notesSaveTimer = null;
-
-        function findRoomsCard() {
-            const heading = [...document.querySelectorAll('div, span, p, h1, h2, h3, h4, h5, h6, label, b, strong')]
-                .find(node => node.children.length === 0 && node.textContent.trim().toLowerCase() === 'помещения' &&
-                    !node.closest('#' + NOTES_ID) && !node.closest('#' + PANEL_ID));
-
-            if (!heading) return null;
-
-            const headingHeight = heading.getBoundingClientRect().height || 16;
-
-            for (let node = heading.parentElement; node && node !== document.body; node = node.parentElement) {
-                const parent = node.parentElement;
-
-                if (parent && parent.children.length >= 2 && node.getBoundingClientRect().height > headingHeight * 2) return node;
-            }
-
-            return null;
-        }
-
+        // Кнопка — отдельный flex-элемент внутри реального списка помещений.
         function ensureDailyPassButton() {
+            document.getElementById('studio1826-notes')?.remove();
             let button = document.getElementById('studio1826-daily-passes-button');
-            if (getCategoryFromBranch(document) !== 'P') { button?.remove(); return; }
-            const card = findRoomsCard();
-            if (!card) return;
+            const host = document.querySelector('.place-select-container');
+            if (getCategoryFromBranch(document) !== 'P' || !host) {
+                button?.remove();
+                document.querySelectorAll('.s26-daily-pass-host').forEach(node => node.classList.remove('s26-daily-pass-host'));
+                return;
+            }
+            if (!document.getElementById('studio1826-daily-pass-style')) {
+                const style = document.createElement('style'); style.id = 'studio1826-daily-pass-style';
+                style.textContent = `
+                    .place-select-container.s26-daily-pass-host { height:auto !important; min-height:0; display:flex; flex-direction:column; }
+                    .s26-daily-pass-host > .place-select-list { height:auto !important; min-height:0; flex:0 1 auto; max-height:var(--s26-pass-list-max, 38vh); overflow-y:auto; overflow-x:hidden; }
+                    #studio1826-daily-passes-button { display:block; box-sizing:border-box; flex:0 0 auto; align-self:stretch; width:auto; margin:12px; padding:11px 12px; border:1px solid #dfe3e8; border-radius:8px; background:#f4f6f8; color:#333; font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; cursor:pointer; }
+                    #studio1826-daily-passes-button:hover { background:#e9edf1; border-color:#c4cbd3; }
+                    #studio1826-daily-passes-button:focus-visible { outline:2px solid #2fc6f6; outline-offset:2px; }
+                `;
+                document.head.append(style);
+            }
+            host.classList.add('s26-daily-pass-host');
             if (!button) {
                 button = document.createElement('button');
                 button.id = 'studio1826-daily-passes-button';
                 button.type = 'button'; button.textContent = 'Сверить пропуска';
-                button.style.cssText = 'display:block;width:calc(100% - 24px);margin:18px 12px 12px;padding:11px 12px;border:1px solid #dfe3e8;border-radius:8px;background:#f4f6f8;color:#333;font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;';
                 for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup']) button.addEventListener(type, event => event.stopPropagation());
                 button.addEventListener('click', event => {
                     event.preventDefault(); event.stopPropagation();
@@ -6397,75 +6353,28 @@
                     requestBookingParking('', day, null, 'daily-passes');
                 });
             }
-            if (button.parentElement !== card) card.append(button);
-        }
-
-        function ensureNotes() {
-            ensureDailyPassButton();
-            let notes = document.getElementById(NOTES_ID);
-
-            if (!features.notes) {
-                if (notes) notes.remove();
-                return;
+            if (button.parentElement !== host) host.append(button);
+            // h-full у списка раньше выталкивал кнопку и футер за нижнюю границу колонки.
+            const sidebar = host.closest('.desctop-right-bar');
+            if (sidebar) {
+                const top = sidebar.querySelector('.desctop-right-bar2');
+                const footer = sidebar.lastElementChild;
+                const header = [...host.children].find(child => child !== button && !child.classList.contains('place-select-list'));
+                const room = sidebar.clientHeight - (top?.offsetHeight || 0) - (footer && !footer.contains(host) ? footer.offsetHeight : 0) -
+                    (header?.offsetHeight || 28) - button.offsetHeight - 48;
+                host.style.setProperty('--s26-pass-list-max', Math.max(48, room) + 'px');
             }
-
-            const card = findRoomsCard();
-
-            if (!card) return;
-
-            if (!notes) {
-                notes = document.createElement('div');
-                notes.id = NOTES_ID;
-
-                const title = document.createElement('div');
-                const area = document.createElement('textarea');
-
-                title.className = 's26-notes-title';
-                title.textContent = 'Заметки';
-                area.placeholder = 'Текст сохраняется в этом браузере';
-                area.spellcheck = true;
-
-                try { area.value = localStorage.getItem(NOTES_KEY) || ''; } catch (_) {}
-
-                area.addEventListener('input', () => {
-                    clearTimeout(notesSaveTimer);
-                    notesSaveTimer = setTimeout(() => {
-                        try { localStorage.setItem(NOTES_KEY, area.value); } catch (_) {}
-                    }, 300);
-                });
-                window.addEventListener('storage', event => {
-                    if (event.key === NOTES_KEY && document.activeElement !== area) area.value = event.newValue || '';
-                });
-                notes.append(title, area);
-            }
-
-            if (notes.previousElementSibling !== card) card.after(notes);
-        }
-
-        /* «?» у «Заметок» в Настройках: показать, где поле в календаре. */
-        function flashNotes() {
-            ensureNotes();
-
-            const notes = document.getElementById(NOTES_ID);
-
-            if (!notes) return;
-
-            notes.scrollIntoView({ block: 'nearest' });
-            notes.classList.remove('s26-notes-flash');
-            void notes.offsetWidth;
-            notes.classList.add('s26-notes-flash');
-            setTimeout(() => notes.classList.remove('s26-notes-flash'), 2600);
         }
 
         applyFeatures();
         send(true);
 
-        try { ensureNotes(); } catch (error) { logOwnError('notes', error); }
+        try { ensureDailyPassButton(); } catch (error) { logOwnError('daily-pass-button', error); }
 
         setInterval(() => {
             if (document.hidden) return;
 
-            try { ensureNotes(); } catch (error) { logOwnError('notes', error); }
+            try { ensureDailyPassButton(); } catch (error) { logOwnError('daily-pass-button', error); }
 
             try {
                 applyStages();
@@ -6515,11 +6424,10 @@
                     settingsChanged = true;
                     saveFeatures(features);
                     applyFeatures();
-                    ensureNotes();
+                    ensureDailyPassButton();
                 }
             }
 
-            if (request.flashNotes === true) flashNotes();
 
             if (Array.isArray(request.mark)) {
                 const next = new Set(request.mark
@@ -7157,7 +7065,6 @@
                 moveArrows: '«Завтра» в календаре: плашки и стрелки',
                 balanceAlert: 'Завершённые брони с остатком',
                 stripes: 'Завершённые брони — диагональные полоски',
-                notes: 'Заметки под «Помещениями»',
                 badgeText: 'Надписи вместо значков',
                 badgeDark: 'Тёмные значки',
                 priceLabels: 'Суммы на карточках (7 500₽ | 0.00₽)',
@@ -7286,27 +7193,6 @@
             group('Перенос оборудования', REUSE_KEYS.length,
                 REUSE_KEYS.map(featureCheck));
 
-            /* 5.6.5: «?» у заметок не только подсказка — по нажатию поле мигает в календаре. */
-            const notesHint = hintNode('Поле для своих заметок в календаре справа, под блоком «Помещения». Текст сохраняется в этом браузере. Нажмите «?», чтобы подсветить поле.');
-
-            notesHint.classList.add('st-hint-action');
-            notesHint.setAttribute('role', 'button');
-            notesHint.addEventListener('click', () => {
-                hideHint();
-                setCollapsed(root, true);
-                document.querySelectorAll('iframe').forEach(frame => {
-                    try {
-                        frame.contentWindow?.postMessage(encodeRequest({ type: REQUEST_TYPE, flashNotes: true }), APP_ORIGIN);
-                    } catch (_) {}
-                });
-            });
-            notesHint.addEventListener('keydown', event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    notesHint.click();
-                }
-            });
-
             group('Интерфейс Bitrix24', 2, [
                 el('div', { className: 'st-row' }, [
                     el('label', { className: 'st-check' }, [
@@ -7366,17 +7252,6 @@
                 ]),
                 el('div', { className: 'st-note st-import-status', 'aria-live': 'polite' })
             ], { open: false });
-
-            /* Последним разделом: номера сохранённых разделов (settingsGroup) не сдвигаются. */
-            group('Календарь', 1, [
-                el('div', { className: 'st-row' }, [
-                    el('label', { className: 'st-check' }, [
-                        el('input', { type: 'checkbox', 'data-feature': 'notes' }),
-                        el('span', {}, [FEATURE_LABELS.notes])
-                    ]),
-                    notesHint
-                ])
-            ]);
 
             /* 5.7.0: шрифт карточек; последним разделом, чтобы номера сохранённых разделов не сдвинулись. */
             const FONT_PRESETS = ['Open Sans', 'Arial', 'Helvetica Neue', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Georgia', 'Times New Roman', 'Courier New', 'Segoe UI', 'Roboto', 'Inter', 'system-ui', 'sans-serif', 'serif', 'monospace'];

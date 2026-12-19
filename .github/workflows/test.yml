@@ -34,6 +34,7 @@ jobs:
         run: echo "CHROMIUM_PATH=$(node -e "console.log(require('playwright').chromium.executablePath())")" >> "$GITHUB_ENV"
       - run: node tests/smoke.js
       - run: node tests/ui-header.js
-      - run: node tests/ui-notes.js
+      - run: node tests/ui-calendar-sidebar.js
+      - run: node tests/ui-daily-passes.js
       - run: node tests/ui-equipment.js
       - run: node tests/ui-layout.js

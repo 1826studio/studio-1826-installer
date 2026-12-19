@@ -29,6 +29,8 @@ test('марки машин и заметки не становятся людь
 test('машина найдена независимо от имени владельца; другой день и архив не засчитываются', () => {
   const g = guest('Иванов Иван', 'А123ВС');
   assert.ok(existingDayPass([g], 'Машина · А123ВС 777', day));
+  assert.ok(existingDayPass([guest('Другой Владелец', 'Х123ТТ')], 'Машина · А123ВС 99', day));
+  assert.equal(existingDayPass([g], 'Машина · А124ВС 777', day), undefined);
   assert.ok(existingDayPass([g], 'Иван Иванов', day));
   assert.ok(existingDayPass([guest('Иванов Иван Иванович')], 'Иванов Иван', day));
   assert.ok(existingDayPass([guest('Старшинова Эльвира Викторовна')], 'Старшинова ЭВ', day));

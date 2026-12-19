@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+const { FEATURE_KEYS } = require('../studio1826.user.js');
 
 (async () => {
     const browser = await chromium.launch({
@@ -37,6 +38,7 @@ const { chromium } = require('playwright');
         w.querySelector('.s-open-settings').click();
         out.settings = visible();
         out.features = w.querySelectorAll('[data-feature]').length;
+        out.featureKeys = [...w.querySelectorAll('[data-feature]')].map(node => node.dataset.feature).sort();
         w.querySelector('.s-back').click();
         out.payout = visible();
         return out;
@@ -141,7 +143,8 @@ const { chromium } = require('playwright');
         result.first === 'home' &&
         result.settings === 'settings' &&
         result.payout === 'home' &&
-        result.features === 12 && /* 5.6.5: + «Заметки» */
+        result.features === FEATURE_KEYS.length &&
+        JSON.stringify(result.featureKeys) === JSON.stringify([...FEATURE_KEYS].sort()) &&
         /₽/.test(result.collapsedTitle) &&
         errors.length === 0 &&
         errors2.length === 0 &&

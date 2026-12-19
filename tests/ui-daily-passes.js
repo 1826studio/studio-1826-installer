@@ -11,7 +11,7 @@ const { chromium } = require('playwright');
     const passes = fs.readFileSync(path.join(__dirname, '../studio1826-passes.user.js'), 'utf8');
     const store = new Map(), posts = [], errors = [], queries = [];
     const guest = (id, name, carNumber = '', carRegion = '') => ({ id, name, carNumber, carRegion, isArchived: false, dateStart: '2027-01-02T21:00:00Z', dateFinish: '2027-01-03T20:59:59Z' });
-    const guests = [guest(1, 'Иванов Иван'), guest(2, 'Владелец Другой', 'А123ВС', '777')];
+    const guests = [guest(1, 'Иванов Иван'), guest(2, 'Владелец Другой', 'Х123ТТ', '99')];
     const deals = [{ ID: 1, TITLE: 'Аренда №1', COMMENTS: 'Иванов Иван\nПетров Петр\nА123ВС777\nВ456ЕН999\n590', CONTACT_ID: 9, UF_CRM_1726582733243: '111' },
       { ID: 2, TITLE: 'Аренда №2', COMMENTS: 'Иванов Иван\nА123ВС777', UF_CRM_1726582733243: '111' }];
     await context.exposeBinding('passStoreGet', (_, key, fallback) => store.has(key) ? store.get(key) : fallback);
@@ -25,7 +25,7 @@ const { chromium } = require('playwright');
     await context.route('https://app.bitrix24.ru/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<html><body>
       <button id="branch" aria-pressed="true">Павелецкая</button><div class="react-calendar__tile--active"><abbr aria-label="3 января 2027 г.">3</abbr></div>
       <div id="side" style="width:300px;display:flex;flex-direction:column;background:#eef2f4;padding:12px">
-        <div>Сегодня / Завтра</div><div id="rooms" style="background:white;border-radius:12px;padding:12px;margin-top:12px"><div><span>Помещения</span></div><div style="height:80px"><label><input type="checkbox" checked>Павелецкая</label></div></div><div>Настройки приложения</div>
+        <div>Сегодня / Завтра</div><div id="rooms" class="place-select-container" style="background:white;border-radius:12px;padding:12px;margin-top:12px"><div><span>Помещения</span></div><div class="place-select-list" style="height:80px"><label><input type="checkbox" checked>Павелецкая</label></div></div><div>Настройки приложения</div>
       </div></body></html>` }));
     await context.route('https://my.avanguard.pro/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><body>Тест</body></html>' }));
     await context.route('https://api.avanguard.pro/api/**', async route => {
@@ -60,7 +60,7 @@ const { chromium } = require('playwright');
     const button = frame.getByRole('button', { name: 'Сверить пропуска', exact: true });
     await button.waitFor();
     assert.equal(await button.evaluate(el => el.parentElement.id), 'rooms');
-    assert.equal(await frame.locator('#studio1826-notes').evaluate(el => el.previousElementSibling.id), 'rooms');
+    assert.equal(await frame.locator('#studio1826-notes').count(), 0);
     await frame.evaluate(() => { document.getElementById('branch').textContent = 'Серпуховская'; });
     await button.waitFor({ state: 'detached' });
     await frame.evaluate(() => { document.getElementById('branch').textContent = 'Павелецкая'; });
@@ -80,6 +80,7 @@ const { chromium } = require('playwright');
     await page.waitForFunction(() => document.getElementById('s1826-daily-passes').textContent.includes('Оформлено: 3.'));
     assert.equal(posts.length, 3);
     assert.equal(posts.filter(p => p.carNumber === 'А123ВС').length, 0);
+    assert.equal(posts.find(p => p.carNumber === 'В456ЕН').carRegion, '999');
     await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     await button.click();

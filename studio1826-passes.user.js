@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.12.0 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.12.1 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.12.0
+// @version      1.12.1
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.12.0';
+  const VERSION = '1.12.1';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -602,11 +602,16 @@
     return initials(a, b) || initials(b, a);
   }
 
+  function passCarDigits(number, region = '') {
+    const plate = parsePlate(`${number || ''} ${region || ''}`);
+    return plate ? plate.number.replace(/\D/g, '') : (String(number || '').match(/\d{3}/) || [''])[0];
+  }
+
   function existingDayPass(guests, label, day) {
     const { name, plate } = splitLabel(label);
     const start = Date.parse(`${day}T00:00:00+03:00`);
     return guests.find(g => ![true, 1, '1', 'Y'].includes(g.isArchived) && parseApiTime(g.dateStart) < start + 86400000 && parseApiTime(g.dateFinish) >= start && (plate
-      ? parkingPlate(g) === plateKey(plate.number, plate.region)
+      ? passCarDigits(g.carNumber, g.carRegion) === passCarDigits(plate.number, plate.region)
       : samePassPerson(String(g.name || ''), name)));
   }
 
@@ -728,7 +733,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
+    module.exports = { passCarDigits, buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
       apiPeriod, parseApiTime, dayBounds, guestCoversDay, matchingPasses, eventKind, parkedTime, formatDuration, guestsForRow, pageWorldCode, pickDoneMessage, donePool, placeDoneMessage, hallFromProducts, bxDateTime, dealSummary, dealLine, sortDeals, VERSION };
     return;
   }
