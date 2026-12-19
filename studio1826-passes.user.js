@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.15.0 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.15.1 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.15.0
+// @version      1.15.1
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.15.0';
+  const VERSION = '1.15.1';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -663,6 +663,7 @@
         if (!saved) throw new Error('сайт принял запрос, но пропуск не подтверждён в списке');
         results.push({ label, status: 'created', id: saved.id || id });
       } catch (e) {
+        if (e.reloading) throw e;
         // Второй оператор мог оформить машину между чтением и POST.
         if (splitLabel(label).plate) {
           try {
@@ -673,7 +674,7 @@
               await progress(results);
               continue;
             }
-          } catch { /* сохраняем исходную ошибку */ }
+          } catch (readError) { if (readError.reloading) throw readError; }
         }
         results.push({ label, status: 'error', error: e.message });
         await progress(results);
@@ -1129,7 +1130,10 @@
   }
 
   async function avConnectionFailure(message) {
-    if (await recoverAvanguard(message)) return new Promise(() => {});
+    if (await recoverAvanguard(message)) {
+      // Не держим Web Lock, если фоновая вкладка задержала перезагрузку.
+      throw Object.assign(new Error('Перезагружаю Авангард…'), { reloading: true });
+    }
     throw new Error(`${message}. Автообновление не помогло — проверьте вход или соединение`);
   }
 
@@ -1148,7 +1152,7 @@
         method,
         headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(method === 'GET' ? 12000 : 20000),
       });
     } catch (e) {
       return avConnectionFailure('Авангард не отвечает');
@@ -1156,7 +1160,9 @@
     if ([401, 419, 440].includes(res.status)) return avConnectionFailure('Сессия Авангарда устарела');
     if (res.status >= 500) return avConnectionFailure(`Авангард ответил кодом ${res.status}`);
     let data = null;
-    try { data = await res.json(); } catch (e) { /* не JSON */ }
+    try { data = await res.json(); } catch (e) {
+      if (e.name === 'AbortError' || e.name === 'TimeoutError') return avConnectionFailure('Авангард не закончил передачу данных');
+    }
     if (data && data.error && /сесси|session|token|unauthori|обновите страницу/i.test(String(data.errorDescription || data.error))) return avConnectionFailure('Авангард просит обновить сессию');
     if (data && data.error) throw new Error(`сайт ответил: ${data.errorDescription || 'ошибка'}`);
     if (!res.ok) throw new Error(`сайт ответил кодом ${res.status}`);
@@ -1270,7 +1276,7 @@
     avWriteAttempted = false;
     writeSession(JOB_KEY, job.id);
     const title = document.title;
-    const save = (r) => store.set(`result:${job.id}`, r);
+    const save = (r) => avReloading ? undefined : store.set(`result:${job.id}`, r);
     try {
       await save({ done: false, started: true, results: {}, stage: 'Авангард: работаю в открытой вкладке' });
       if (job.kind === 'daily-passes') { await save({ done: true, ...await runDayPassJob(job, save) }); return; }
@@ -1306,7 +1312,7 @@
       if (resumed && readSession('s1826-write-started') === job.id) {
         await store.set(`result:${job.id}`, { ...prev, done: true, error: 'Вкладка обновилась после отправки. Проверьте пропуска. Повторной отправки не было.' });
       } else if (job && !prev.done && Date.now() - job.createdAt < 120000 && ((!job.taken && job.target !== 'existing' && ((jobMatch && job.id === jobMatch[1]) || fresh)) || resumed)) {
-        const save = (r) => store.set(`result:${job.id}`, r);
+        const save = (r) => avReloading ? undefined : store.set(`result:${job.id}`, r);
         if (!resumed) {
           await store.set('job', { ...job, taken: true });
           await save({ done: false, started: true, results: {}, stage: 'Авангард открылся, жду вход' });
@@ -1314,10 +1320,10 @@
         }
         // Хвост адреса с заданием убираем только на странице посетителей: на /login это ломает возврат роутера сайта
         const cleanHash = () => { if (onGuestsPage() && location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
-        const guestsUrl = await store.get('guestsUrl', DEFAULT_GUESTS_URL);
+        const guestsUrl = DEFAULT_GUESTS_URL;
         const started = Date.now();
         let jumped = readSession(JUMP_KEY) === job.id;
-        // Готово, когда сайт сам загрузил список посетителей: значит, вход действует
+        // При попадании в кэш запись Performance может отсутствовать. Сессию проверит сам запрос.
         const ready = await waitFor(() => {
           cleanHash();
           // Прошло 10 с, а страницы посетителей нет (фоновая вкладка застряла после /login) — идём на неё сами, один раз
@@ -1326,15 +1332,15 @@
             writeSession(JUMP_KEY, job.id);
             location.href = guestsUrl;
           }
-          return onGuestsPage() && accessToken() && siteLoadedGuests();
-        }, 30000, 300);
+          return onGuestsPage() && accessToken() && (siteLoadedGuests() || Date.now() - started >= 1200);
+        }, 16000, 300);
         if (!ready) {
           if (await recoverAvanguard('Не загрузился список посетителей')) return;
           await save({ ...prev, done: true, error: `Авангард не открыл список посетителей (вкладка на ${location.pathname}) — войдите в Авангард и попробуйте снова` });
           return;
         }
         rememberUrl();
-        await save({ ...prev, done: false, stage: 'Авангард: вход есть, проверяю связь' });
+        if (!job.kind) await save({ ...prev, done: false, stage: 'Проверяю доступ к списку посетителей…' });
         if (job.kind === 'daily-passes' || job.kind === 'parking') {
           try {
             const result = job.kind === 'daily-passes' ? await runDayPassJob(job, save) : await calculateParking(job);
@@ -1738,12 +1744,18 @@
 
   let previewCache;
   async function runDayPassJob(job, save, localStop = null) {
+    let firstRead = true;
+    const loading = stage => save({ done: false, stage, at: Date.now() });
     const list = async day => {
       const start = Date.parse(`${day}T00:00:00+03:00`);
       const key = accountId() + '/' + day;
       if (job.action === 'check' && previewCache?.key === key && Date.now() - previewCache.at < 10000) return previewCache.rows;
+      const reportPage = firstRead ? (page, pages) => loading(page === 1
+        ? 'Авангард · загружаю список посетителей…'
+        : `Авангард · загружаю список посетителей, страница ${page} из ${pages}`) : null;
+      firstRead = false;
       const rows = await parkingPages('guests', { accountId: accountId(), dateStart: new Date(start).toISOString(), dateFinish: new Date(start + 86400000 - 1).toISOString(),
-        search: '', mine: 'false', onlyCars: 'false', showArchived: 'false', sort: '' });
+        search: '', mine: 'false', onlyCars: 'false', showArchived: 'false', sort: '' }, reportPage);
       if (job.action === 'check') {
         previewCache = { key, at: Date.now(), rows };
         setTimeout(() => { if (previewCache?.rows === rows) previewCache = null; }, 10000);
@@ -1772,7 +1784,12 @@
     if (!onGuestsPage()) throw new Error('Откройте посетителей нужного аккаунта Авангарда');
     const run = () => reconcileDayPasses({ labels: job.labels, day: job.from, create: job.action === 'create' }, { list, create, wait: sleep, stopped: localStop || (() => store.get(`stop:${job.id}`, false)) },
       (results, current = '') => job.action !== 'create' && results.length % 25 ? undefined : save({ done: false, results, at: Date.now(), stage: `${current || 'Проверка завершена'}. Готово ${results.length} из ${job.labels.length}; оформлено ${results.filter(r => r.status === 'created').length}` }));
-    return job.action === 'create' && navigator.locks ? navigator.locks.request(`s1826-passes-${accountId()}-${job.from}`, run) : run();
+    if (job.action !== 'create' || !navigator.locks) return run();
+    await loading('Проверяю, свободно ли оформление на эту дату…');
+    return navigator.locks.request(`s1826-passes-${accountId()}-${job.from}`, { ifAvailable: true }, lock => {
+      if (!lock) throw new Error('В другой вкладке Авангарда уже идёт оформление на эту дату. Проверьте её перед повтором.');
+      return run();
+    });
   }
 
   function showWait(node, message) {
@@ -1801,7 +1818,11 @@
       await store.set('job', job);
       if ((await store.get('job', null))?.id !== job.id) throw new Error('Не удалось передать задание. Проверьте доступ скрипта к хранилищу.');
     };
-    return navigator.locks ? navigator.locks.request('s1826-dispatch', claim) : claim();
+    if (!navigator.locks) return claim();
+    return navigator.locks.request('s1826-dispatch', { ifAvailable: true }, lock => {
+      if (!lock) throw new Error('Другая вкладка Bitrix передаёт задание. Дождитесь завершения.');
+      return claim();
+    });
   }
 
   async function dispatchJob(payload, progress, dialog) {
@@ -1827,7 +1848,7 @@
       if (dialog.tagName !== 'DIALOG') stop.className = 'main';
       if (dialog.tagName === 'DIALOG') footer.prepend(stop); else footer.before(stop);
     }
-    let lastChange = started, lastStage = '', opened = false, tab, finished = false, beat = 0;
+    let lastChange = started, lastStage = '', opened = false, tab, finished = false, beat = 0, warned = false;
     try {
       while (Date.now() - started < 20 * 60000) {
         if (dialog.tagName === 'DIALOG' ? !dialog.open : !dialog.isConnected) throw new Error('Сверка закрыта');
@@ -1839,9 +1860,13 @@
         }
         const now = Date.now();
         if (result.stage && result.stage !== lastStage) {
-          lastStage = result.stage; lastChange = now; progress(lastStage, result);
+          lastStage = result.stage; lastChange = now; warned = false; progress(lastStage, result);
         }
-        if (now - lastChange > (lastStage ? 55000 : 20000)) throw new Error('Нет ответа Авангарда. Проверьте вход и версию скрипта.' +
+        if (!warned && now - lastChange > 6500) {
+          warned = true;
+          progress(`${lastStage || 'Жду запуска Авангарда'} Откройте вкладку Авангарда, если браузер приостановил её в фоне.`, result);
+        }
+        if (now - lastChange > (lastStage ? 30000 : 20000)) throw new Error('Нет ответа Авангарда. Проверьте вход и версию скрипта.' +
           (job.action === 'create' ? ' Проверьте список перед повтором, последняя запись могла пройти.' : ''));
         if (now - beat >= 5000) { await store.set(lease, now); beat = now; }
         if (!opened && now - started > fallback) {
@@ -1970,10 +1995,11 @@
     finally { wait.stop(); busy = false; if (!dialog.open) { dialog.remove(); dailyPassBusy = false; } }
   }
 
-  async function parkingPages(path, params) {
+  async function parkingPages(path, params, reportPage = null) {
     const rows = [];
     for (let page = 1, pages = 1; page <= pages; page++) {
       if (page > 100) throw new Error('Слишком много страниц: расчёт остановлен, чтобы не выдать неполный итог');
+      if (reportPage) await reportPage(page, pages);
       const data = await api(`${path}?${new URLSearchParams({ ...params, pageIndex: String(page), pageSize: '500' })}`);
       if (!data || !Array.isArray(data.result) || data.error) throw new Error('Не удалось получить полный список из Авангарда');
       pages = Number(data.paginator && data.paginator.totalPages) || 1;
@@ -1988,7 +2014,7 @@
     const until = Math.min(end + 1, Date.now());
     if (until <= start) throw new Error('Эта дата ещё не наступила');
     const period = { dateStart: new Date(start).toISOString(), dateFinish: new Date(end).toISOString() };
-    const stage = text => store.set(`result:${job.id}`, { done: false, stage: text });
+    const stage = text => avReloading ? undefined : store.set(`result:${job.id}`, { done: false, stage: text });
     await stage('Читаю журнал въездов и выездов…');
     const logs = await parkingPages('log/access', { subjectAccountId: accountId(), entityType: 'guest',
       start: new Date(start - 86400000).toISOString(), finish: period.dateFinish });

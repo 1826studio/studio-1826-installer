@@ -21,13 +21,13 @@ function worker({ status = 401, network = false, session = new Map(), values = n
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 test('устаревшая сессия обновляет вкладку и сохраняет задание для продолжения чтения', async () => {
-  const w = worker(); w.run(); await tick();
+  const w = worker(); await assert.rejects(w.run(), { reloading: true }); await tick();
   assert.deepEqual(w.counts(), { reloads: 1, requests: 1 });
   assert.equal(w.values.get('result:test-job').done, false);
   assert.match(w.values.get('result:test-job').stage, /Перезагружаю/);
 });
 test('обрыв POST обновляет вкладку, останавливает задание и не повторяет запись', async () => {
-  const w = worker({ network: true, method: 'POST' }); w.run(); await tick();
+  const w = worker({ network: true, method: 'POST' }); await assert.rejects(w.run(), { reloading: true }); await tick();
   assert.deepEqual(w.counts(), { reloads: 1, requests: 1 });
   assert.equal(w.values.get('result:test-job').done, true);
   assert.match(w.values.get('result:test-job').error, /результат последней записи/);
