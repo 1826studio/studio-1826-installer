@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.14.3 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.14.4 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.14.3
+// @version      5.14.4
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.14.3';
+    const VERSION = '5.14.4';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -196,6 +196,26 @@
                 top: 4px;
                 left: 6px;
                 display: flex;
+            }
+            .deal-item-contaner .s26-ico-car {
+                transition: transform .18s ease, filter .18s ease, background .18s ease;
+                transform-origin: center;
+                border-radius: 6px;
+            }
+            .deal-item-contaner .s26-ico-car:hover,
+            .deal-item-contaner .s26-ico-car:focus-visible {
+                transform: scale(1.13);
+                background: linear-gradient(110deg, #70d7ff22, #c0a2ff55, #70d7ff22);
+                background-size: 220% 100%;
+                filter: drop-shadow(0 0 4px #75c9ff) drop-shadow(0 0 7px #b29aff88);
+                animation: s26-car-shimmer 1.8s ease-in-out infinite alternate;
+                outline: 1px solid #8ccfff88;
+            }
+            @keyframes s26-car-shimmer { from { background-position: 0% 50%; } to { background-position: 100% 50%; } }
+            @media (prefers-reduced-motion: reduce) {
+                .deal-item-contaner .s26-ico-car { transition: none; }
+                .deal-item-contaner .s26-ico-car:hover,
+                .deal-item-contaner .s26-ico-car:focus-visible { animation: none; transform: none; }
             }
             .deal-item-contaner .s26-ico-keep svg * { stroke: #d00000 !important; }
             .deal-item-contaner .s26-ico {
@@ -2728,7 +2748,7 @@
         window.addEventListener('message', receive);
         const timer = setTimeout(() => {
             window.removeEventListener('message', receive);
-            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.9.1, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
+            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.10.0, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
             notice.addEventListener('click', () => notice.remove(), { once: true });
         }, 3000);
         window.top.postMessage(encodeRequest({ type: 'STUDIO1826_PARKING_REQUEST', id, comment, day }), MAIN_ORIGIN);
@@ -6837,7 +6857,7 @@
                 STYLES.native,
                 STYLES.v5,
                 STYLES.toast
-            ].join('\n');
+            ].join('\n').replaceAll('#' + WIDGET_ID, ':is(#' + WIDGET_ID + ', #s1826-parking-board)');
 
             document.head.appendChild(node);
         }

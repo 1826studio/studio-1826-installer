@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.9.1 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.10.0 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.9.1
+// @version      1.10.0
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.9.1';
+  const VERSION = '1.10.0';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -539,9 +539,31 @@
     return { hours, amount: hours * 150 };
   }
 
-  function parkingReport(rows, day) {
+  function parkingStamp(value) {
+    return new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(value)) + ' МСК';
+  }
+
+  function parkingPlate(guest) {
+    const parsed = parsePlate(`${guest.carNumber || ''} ${guest.carRegion || ''}`);
+    return parsed ? plateKey(parsed.number, parsed.region) : plateKey(guest.carNumber, guest.carRegion);
+  }
+
+  function parkingTotals(rows) {
+    return rows.reduce((total, row) => {
+      if (row.error) { total.incomplete = true; return total; }
+      const charge = parkingCharge(row.ms);
+      total.ms += row.ms; total.hours += charge.hours; total.amount += charge.amount;
+      return total;
+    }, { ms: 0, hours: 0, amount: 0, incomplete: false });
+  }
+
+  function parkingReport(rows, day, snapshot = null) {
     let totalMs = 0, totalAmount = 0, totalHours = 0;
     const lines = [`Парковка за ${day}. Тариф 150 ₽/ч.`];
+    if (snapshot) {
+      lines.push(`Данные по состоянию на ${parkingStamp(snapshot.until)}.`);
+      lines.push(`Расчёт сформирован: ${parkingStamp(snapshot.calculatedAt)}.`);
+    }
     let incomplete = false;
     for (const row of rows) {
       if (row.error) { lines.push(`${row.number}: ${row.error}`); incomplete = true; continue; }
@@ -555,7 +577,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
+    module.exports = { parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
       apiPeriod, parseApiTime, dayBounds, guestCoversDay, matchingPasses, eventKind, parkedTime, formatDuration, guestsForRow, pageWorldCode, pickDoneMessage, donePool, placeDoneMessage, hallFromProducts, bxDateTime, dealSummary, dealLine, sortDeals, VERSION };
     return;
   }
@@ -973,7 +995,7 @@
     const save = (r) => store.set(`result:${job.id}`, r);
     try {
       await save({ done: false, started: true, results: {}, stage: 'Авангард: работаю в открытой вкладке' });
-      if (job.kind === 'parking') { await save({ done: true, text: await calculateParking(job) }); return; }
+      if (job.kind === 'parking') { await save({ done: true, ...await calculateParking(job) }); return; }
       const problem = await checkAvanguard(job.from);
       if (problem) { await save({ done: true, results: {}, error: `Авангард: ${problem}` }); return; }
       document.title = `⏳ Пропуска… ${title}`;
@@ -1032,7 +1054,7 @@
         rememberUrl();
         await save({ ...prev, done: false, stage: 'Авангард: вход есть, проверяю связь' });
         if (job.kind === 'parking') {
-          try { await save({ done: true, text: await calculateParking(job) }); }
+          try { await save({ done: true, ...await calculateParking(job) }); }
           catch (e) { await save({ done: true, error: e.message }); }
           return;
         }
@@ -1469,17 +1491,56 @@
       const guests = await parkingPages('guests', { accountId: accountId(), ...period, search: number,
         mine: 'false', onlyCars: 'true', showArchived: 'true', sort: '' });
       const matches = guests.filter(g => String(g.carNumber || '').replace(/[^0-9]/g, '') === number);
-      const plates = new Set(matches.map(g => plateKey(g.carNumber, g.carRegion)));
+      const plates = new Set(matches.map(parkingPlate));
       if (!matches.length) { rows.push({ number, error: 'номер не найден' }); continue; }
-      if (plates.size > 1) { rows.push({ number, error: 'найдено несколько машин с такими цифрами — уточните полный номер' }); continue; }
+      if (plates.size > 1) { rows.push({ number: [...plates].join(', '), error: 'несколько машин с одинаковыми цифрами — уточните номер' }); continue; }
       const ids = new Set(matches.map(g => String(g.id)));
       const events = logs.filter(e => ids.has(String(e.entity && e.entity.id)));
       const time = parkedTime(events, start, until);
-      if (!time.seen) { rows.push({ number, error: 'нет въездов/выездов для расчёта' }); continue; }
+      if (!time.seen) { rows.push({ number: [...plates][0], error: 'нет въездов/выездов для расчёта' }); continue; }
       rows.push({ number: [...plates][0], ...time });
     }
-    return parkingReport(rows, job.from);
+    const snapshot = { until: Math.min(until, end), calculatedAt: Date.now() };
+    return { text: parkingReport(rows, job.from, snapshot), rows, day: job.from, ...snapshot };
   }
+
+  const PARKING_BOARD_CSS = `
+    dialog#s1826-parking-board {
+      position: fixed; inset: 0; margin: auto; transform: none; padding: 0;
+      width: min(590px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 40px);
+      overflow: auto; border-radius: 10px; border: 1px solid #444;
+      background: #202020; color: #fff; box-shadow: 0 5px 24px #0004;
+      font: 13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    }
+    dialog#s1826-parking-board::backdrop { background: #0005; backdrop-filter: blur(3px); }
+    dialog#s1826-parking-board * { box-sizing: border-box; }
+    dialog#s1826-parking-board .s-head { display:flex; align-items:center; justify-content:space-between; padding:11px 12px; border-bottom:1px solid #444; background:#303030; font-weight:700; cursor:default; }
+    dialog#s1826-parking-board .s-body { padding:14px 15px 15px; }
+    dialog#s1826-parking-board .s-footer { display:flex; padding:11px 15px; border-top:1px solid #444; }
+    dialog#s1826-parking-board .s-textbtn { border:0; border-radius:6px; padding:7px 10px; background:#ffffff14; color:inherit; font:inherit; cursor:pointer; }
+    dialog#s1826-parking-board .s-textbtn:disabled { opacity:.45; cursor:wait; }
+    dialog#s1826-parking-board .s-title { margin:16px 0 9px; color:#aaa; font-size:10px; font-weight:750; letter-spacing:.08em; text-transform:uppercase; }
+    dialog#s1826-parking-board .s-title:first-child { margin-top:0; }
+    dialog#s1826-parking-board .s-muted { margin-top:5px; color:#999; font-size:11px; line-height:1.5; }
+    dialog#s1826-parking-board .s-payout { font-size:25px; font-weight:750; font-variant-numeric:tabular-nums; }
+    dialog#s1826-parking-board[data-skin="light"] { background:#fff; color:#333; border-color:transparent; box-shadow:0 10px 32px #1f2d3d2e,0 0 0 1px #0000000d; }
+    dialog#s1826-parking-board[data-skin="light"] .s-head,
+    dialog#s1826-parking-board[data-skin="light"] .s-footer { background:#fff; border-color:#f0f2f5; }
+    dialog#s1826-parking-board[data-skin="light"] .s-textbtn { background:#eef1f4; color:#2b2f36; }
+    dialog#s1826-parking-board[data-skin="light"] .s-title,
+    dialog#s1826-parking-board[data-skin="light"] .s-muted { color:#828b95; }
+    dialog#s1826-parking-board .parking-table { width:100%; border-collapse:collapse; margin-top:16px; font:inherit; color:inherit; }
+    dialog#s1826-parking-board th { text-align:left; color:#999; font-size:10px; text-transform:uppercase; letter-spacing:.06em; padding:0 6px 8px; }
+    dialog#s1826-parking-board td { padding:12px 6px; border-top:1px solid #ffffff14; vertical-align:top; }
+    dialog#s1826-parking-board[data-skin="light"] td { border-color:#eef1f4; }
+    dialog#s1826-parking-board .parking-plate { font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+    dialog#s1826-parking-board .parking-price { text-align:right; white-space:nowrap; font-weight:700; }
+    dialog#s1826-parking-board .parking-price .s-muted { font-weight:400; }
+    dialog#s1826-parking-board th:last-child { text-align:right; }
+    dialog#s1826-parking-board .parking-copy-text { width:100%; height:170px; margin-top:12px; padding:10px; background:transparent; color:inherit; border:1px solid #8886; border-radius:6px; font:inherit; }
+    dialog#s1826-parking-board .parking-copy-text[hidden] { display:none; }
+    dialog#s1826-parking-board .parking-legacy { white-space:pre-wrap; margin-top:16px; }
+  `;
 
   let parkingBusy = false;
   async function requestParking(event) {
@@ -1492,29 +1553,84 @@
     try { request = JSON.parse(event.detail); } catch (_) { return; }
     const numbers = parkingNumbers(request.comment);
     const dialog = document.createElement('dialog');
+    dialog.id = 's1826-parking-board';
     dialog.dataset.s1826Parking = 'true';
+    dialog.setAttribute('aria-labelledby', 's1826-parking-heading');
     shield(dialog);
-    dialog.style.cssText = 'width:560px;max-width:90vw;padding:20px;border:1px solid #ccc;border-radius:12px;';
-    const output = document.createElement('textarea');
-    output.style.cssText = 'width:100%;height:280px;box-sizing:border-box;';
-    output.readOnly = true;
-    const copy = document.createElement('button'); copy.textContent = 'Скопировать для чата'; copy.disabled = true;
+    const make = (tag, cls, text) => {
+      const node = document.createElement(tag); node.className = cls;
+      if (text != null) node.textContent = text;
+      return node;
+    };
+    const head = make('div', 's-head');
+    const heading = make('span', '', 'Парковка'); heading.id = 's1826-parking-heading';
+    const close = make('button', 's-textbtn', 'Закрыть'); close.type = 'button'; close.onclick = () => dialog.close();
+    head.append(heading, close);
+    const body = make('div', 's-body');
+    const period = make('div', 's-title', `За ${humanDate(request.day)} · 150 ₽/ч`);
+    const freshness = make('div', 's-muted', 'Получаю данные из Авангарда…');
+    const resultView = make('div', 'parking-results'); resultView.setAttribute('aria-live', 'polite');
+    const output = make('textarea', 'parking-copy-text'); output.readOnly = true; output.hidden = true;
+    output.setAttribute('aria-label', 'Текст расчёта для копирования');
+    const status = make('div', 's-muted', 'Ищу машины в Авангарде…'); status.setAttribute('role', 'status');
+    const footer = make('div', 's-footer eq-actions');
+    const copy = make('button', 's-textbtn', 'Скопировать для чата'); copy.type = 'button'; copy.disabled = true;
     copy.onclick = async () => {
-      output.focus(); output.select();
+      output.hidden = false; output.focus(); output.select();
       try {
-        if (document.execCommand('copy')) { copy.textContent = 'Скопировано'; return; }
+        if (document.execCommand('copy')) { copy.textContent = 'Скопировано'; output.hidden = true; return; }
       } catch (_) { /* пробуем Clipboard API */ }
       try {
         await navigator.clipboard.writeText(output.value);
-        copy.textContent = 'Скопировано';
+        copy.textContent = 'Скопировано'; output.hidden = true;
       } catch (_) {
         output.focus(); output.select(); copy.textContent = 'Текст выделен — нажмите ⌘C / Ctrl+C';
       }
     };
-    const close = document.createElement('button'); close.textContent = 'Закрыть'; close.onclick = () => dialog.close();
-    dialog.append(output, copy, close); document.body.append(dialog); dialog.showModal();
-    dialog.addEventListener('close', () => { if (!parkingBusy) dialog.remove(); });
-    if (!numbers.length) { output.value = 'В комментарии нет номеров машин. Укажите три цифры номера, например 123, либо полный госномер.'; return; }
+    footer.append(copy);
+    body.append(period, freshness, status, resultView, output);
+    dialog.append(head, body, footer);
+    document.body.append(dialog);
+    const menu = document.getElementById('studio1826-widget-v3');
+    const syncSkin = () => { dialog.dataset.skin = menu && menu.dataset.skin || 'light'; };
+    syncSkin();
+    const skinObserver = new MutationObserver(syncSkin);
+    if (menu) skinObserver.observe(menu, { attributes: true, attributeFilter: ['data-skin'] });
+    dialog.showModal();
+    dialog.addEventListener('close', () => { if (!parkingBusy) { skinObserver.disconnect(); dialog.remove(); } });
+    const showResult = result => {
+      output.value = result.text;
+      status.textContent = '';
+      freshness.textContent = result.until ? `Актуально на ${parkingStamp(result.until)}` : 'Время актуальности не передано — обновите скрипт в Авангарде';
+      if (!Array.isArray(result.rows)) { resultView.append(make('div', 'parking-legacy', result.text)); return; }
+      const table = make('table', 'parking-table');
+      const thead = document.createElement('thead'); const labels = document.createElement('tr');
+      for (const label of ['Госномер', 'На парковке', 'К оплате']) labels.append(make('th', '', label));
+      thead.append(labels); table.append(thead);
+      const tbody = document.createElement('tbody');
+      for (const row of result.rows) {
+        const line = document.createElement('tr');
+        line.append(make('td', 'parking-plate', row.number));
+        if (row.error) { const error = make('td', 's-muted', row.error); error.colSpan = 2; line.append(error); }
+        else {
+          const time = make('td', '', formatDuration(row.ms));
+          if (row.inside) time.append(make('div', 's-muted', 'Ещё на парковке'));
+          const charge = parkingCharge(row.ms);
+          const price = make('td', 'parking-price', `${charge.amount} ₽`);
+          price.append(make('div', 's-muted', `${charge.hours} ч × 150 ₽`));
+          line.append(time, price);
+        }
+        tbody.append(line);
+      }
+      table.append(tbody); resultView.replaceChildren(table);
+      const total = parkingTotals(result.rows);
+      resultView.append(make('div', 's-title', total.incomplete ? 'Подытог по найденным машинам' : 'Итого'));
+      resultView.append(make('div', 's-payout', `${total.amount} ₽`));
+      resultView.append(make('div', 's-muted', `Всего на парковке: ${formatDuration(total.ms)} · К оплате: ${total.hours} ч`));
+      resultView.append(make('div', 's-muted', 'Остаток свыше 15 минут округляется до следующего часа.'));
+      resultView.append(make('div', 's-muted', `Сформировано: ${parkingStamp(result.calculatedAt)}`));
+    };
+    if (!numbers.length) { status.textContent = 'В комментарии нет номеров машин. Укажите три цифры либо полный госномер.'; freshness.textContent = ''; return; }
     parkingBusy = true;
     let tab;
     try {
@@ -1530,7 +1646,7 @@
       const started = Date.now(); let opened = false;
       while (Date.now() - started < 90000) {
         const result = await store.get(`result:${job.id}`, {});
-        if (result.done) { if (result.error) throw new Error(result.error); output.value = result.text; copy.disabled = false; return; }
+        if (result.done) { if (result.error) throw new Error(result.error); showResult(result); copy.disabled = false; return; }
         if (!opened && Date.now() - started > 8000) {
           const pending = await store.get('job', null);
           if (pending && pending.id === job.id && !pending.taken) {
@@ -1542,8 +1658,8 @@
         await sleep(500);
       }
       throw new Error('Авангард не ответил. Проверьте вход и включённый скрипт пропусков.');
-    } catch (e) { output.value = e.message; }
-    finally { parkingBusy = false; if (!dialog.open) dialog.remove(); if (tab && tab.close) tab.close(); }
+    } catch (e) { output.value = e.message; status.textContent = e.message; freshness.textContent = 'Расчёт не выполнен'; }
+    finally { parkingBusy = false; if (!dialog.open) { skinObserver.disconnect(); dialog.remove(); } if (tab && tab.close) tab.close(); }
   }
 
   function bitrixMain() {
@@ -1559,7 +1675,7 @@
       event.source.postMessage(JSON.stringify({ type: 'STUDIO1826_PARKING_ACK', id: request.id }), event.origin);
       requestParking({ detail: JSON.stringify(request) });
     });
-    addStyle(PANEL_CSS + `
+    addStyle(PARKING_BOARD_CSS + PANEL_CSS + `
       .s1826p-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; margin-left: 6px; padding: 0 10px;
         border: 1px solid rgba(31,111,235,.35); border-radius: 12px; background: rgba(31,111,235,.08); color: #1f6feb;
         font: 600 12px system-ui; white-space: nowrap; cursor: pointer; }

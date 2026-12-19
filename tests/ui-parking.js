@@ -14,16 +14,41 @@ const { chromium } = require('playwright');
     const main = fs.readFileSync(path.join(__dirname, '../studio1826.user.js'), 'utf8');
     const passes = fs.readFileSync(path.join(__dirname, '../studio1826-passes.user.js'), 'utf8');
     const store = new Map();
+    const apiCalls = [];
     await page.exposeFunction('parkingGet', (key, fallback) => {
-      if (key.startsWith('result:') && store.get('job')?.id === key.slice(7)) return { done: true, text: 'А123ВС 777: 1 ч 16 мин → 2 ч × 150 ₽ = 300 ₽\nИтого: 1 ч 16 мин; к оплате 2 ч — 300 ₽.' };
       return store.has(key) ? store.get(key) : fallback;
     });
     await page.exposeFunction('parkingSet', (key, value) => store.set(key, value));
     await context.route('https://1826studio.bitrix24.ru/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><body><iframe src="https://app.bitrix24.ru/app.6805e7948ac458.97401951/test" width="900" height="700"></iframe></body></html>' }));
     await context.route('https://app.bitrix24.ru/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><body><div class="react-calendar__tile--active"><abbr aria-label="19 декабря 2026"></abbr></div><div class="time-line-container"><div class="time-line-coordinate-item"><span>10:00</span></div></div><div class="deal-item-contaner" style="position:relative;width:400px;height:180px"><div class="reserve-title-label">Зал 100 (П)</div><div class="reserve-phone-label">Парковка, 1 ч <b>КОМ: А123ВС777</b></div></div></body></html>' }));
+    await context.route('https://my.avanguard.pro/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><body>Авангард — тест</body></html>' }));
+    await context.route('https://api.avanguard.pro/api/**', route => {
+      const request = route.request();
+      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,OPTIONS' };
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      apiCalls.push({ method: request.method(), url: request.url() });
+      const result = request.url().includes('/log/access?') ? [
+        { entity: { id: 1 }, time: '2026-12-19T07:00:00+03:00', event: 21 },
+        { entity: { id: 1 }, time: '2026-12-19T08:16:00+03:00', event: 22 }
+      ] : [{ id: 1, carNumber: 'A123BC', carRegion: '777' }];
+      return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ result, paginator: { totalPages: 1 } }) });
+    });
+    const worker = await context.newPage();
+    worker.on('pageerror', e => errors.push(String(e)));
+    await worker.exposeFunction('parkingGet', (key, fallback) => store.has(key) ? store.get(key) : fallback);
+    await worker.exposeFunction('parkingSet', (key, value) => store.set(key, value));
+    await worker.goto('https://my.avanguard.pro/account/354/guests');
+    await worker.clock.setFixedTime(new Date('2026-12-19T09:00:00+03:00'));
+    await worker.evaluate(() => {
+      localStorage.setItem('access_token', 'TEST_ONLY');
+      window.GM = { getValue: window.parkingGet, setValue: window.parkingSet };
+    });
+    await worker.addScriptTag({ content: passes });
     console.log('opening fixture');
     await page.goto('https://1826studio.bitrix24.ru/marketplace/app/129/');
     await page.evaluate(() => { window.GM = { getValue: window.parkingGet, setValue: window.parkingSet }; });
+    await page.addScriptTag({ content: main });
+    await page.locator('#studio1826-widget-v3').waitFor({ state: 'attached' });
     await page.addScriptTag({ content: passes });
     console.log('passes injected');
     const frame = page.frames().find(f => f.url().startsWith('https://app.bitrix24.ru'));
@@ -35,6 +60,9 @@ const { chromium } = require('playwright');
     console.log('collector injected');
     const car = frame.locator('.s26-ico-car');
     console.log('clicking car', await frame.locator('.reserve-phone-label').textContent(), await car.count());
+    await car.hover();
+    await frame.waitForFunction(() => getComputedStyle(document.querySelector('.s26-ico-car')).transform !== 'none');
+    assert.match(await car.evaluate(el => getComputedStyle(el).animationName), /shimmer/);
     await car.click();
     console.log('car clicked');
     const dialog = page.locator('dialog[data-s1826-parking]');
@@ -43,8 +71,26 @@ const { chromium } = require('playwright');
     assert.deepEqual(store.get('job').numbers, ['123']);
     assert.equal(store.get('job').from, '2026-12-19');
     assert.equal(store.get('job').kind, 'parking');
+    assert.equal(await dialog.locator('.parking-plate').textContent(), 'А123ВС 777');
+    assert.match(await dialog.textContent(), /Актуально на 19.12.2026, 09:00:00 МСК/);
+    assert.ok(apiCalls.length >= 2);
+    assert.ok(apiCalls.every(call => call.method === 'GET'));
+    const styles = await page.evaluate(() => {
+      const menu = document.getElementById('studio1826-widget-v3');
+      const board = document.getElementById('s1826-parking-board');
+      return [menu, board].map(el => { const s = getComputedStyle(el); return [s.backgroundColor, s.color, s.fontFamily, s.borderRadius]; });
+    });
+    assert.deepEqual(styles[0], styles[1]);
+    await dialog.screenshot({ path: '/private/tmp/1826-parking-design-light.png' });
+    await page.evaluate(() => { document.getElementById('studio1826-widget-v3').dataset.skin = 'dark'; });
+    await page.waitForFunction(() => document.getElementById('s1826-parking-board').dataset.skin === 'dark');
+    assert.equal(await dialog.locator('.parking-plate').evaluate(el => getComputedStyle(el).color), await dialog.evaluate(el => getComputedStyle(el).color));
+    await dialog.screenshot({ path: '/private/tmp/1826-parking-design-dark.png' });
     await dialog.getByText('Скопировать для чата').click();
-    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /300 ₽/);
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(copied, /300 ₽/);
+    assert.match(copied, /А123ВС 777/);
+    assert.match(copied, /19.12.2026, 09:00:00 МСК/);
     await page.evaluate(() => {
       document.execCommand = () => false;
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied'); } } });
@@ -61,7 +107,15 @@ const { chromium } = require('playwright');
     await f2.addScriptTag({ content: main });
     await f2.locator('.s26-ico-car').click();
     await f2.getByText('Нет ответа от скрипта', { exact: false }).waitFor();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.evaluate(() => { document.getElementById('studio1826-widget-v3').dataset.skin = 'light'; });
+    const f1 = page.frames().find(f => f.url().startsWith('https://app.bitrix24.ru'));
+    await f1.locator('.s26-ico-car').click();
+    await dialog.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => !!document.querySelector('.parking-plate'));
+    assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await dialog.screenshot({ path: '/private/tmp/1826-parking-design-mobile.png' });
     assert.deepEqual(errors, []);
-    console.log('PASS: cross-origin click, selected day/comment, report dialog, clipboard, missing-script notice; no page errors');
+    console.log('PASS: cross-origin click + actual worker on mocked API, full plates, timestamps, shared theme styles, hover, clipboard + fallback, mobile, missing-script notice; no page errors');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
