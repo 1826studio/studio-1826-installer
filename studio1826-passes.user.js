@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.5 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.6 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.5
+// @version      1.16.6
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.5';
+  const VERSION = '1.16.6';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1575,7 +1575,18 @@
     const beat = () => { if (onGuestsPage() && accessToken()) store.set('av-alive', { id: AV_TAB_ID, version: VERSION, t: Date.now() }); };
     beat();
     setInterval(beat, 2000);
-    setInterval(() => { takeExistingJob().catch(() => {}); }, 1000);
+    let polling = false;
+    const pollJob = () => {
+      if (polling) return;
+      polling = true;
+      takeExistingJob().catch(() => {}).finally(() => { polling = false; });
+    };
+    setInterval(pollJob, 1000);
+    if (safari) {
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && !existingBusy) pollJob();
+      });
+    }
     let probing = false;
     setInterval(async () => {
       if (probing || existingBusy || avReloading || !onGuestsPage() || !navigator.onLine ||
@@ -2046,12 +2057,13 @@
     }
   }
 
-  async function dispatchOnce(payload, progress, dialog, parkingWindow = null) {
+  async function dispatchOnce(payload, progress, dialog) {
     const started = Date.now();
     const job = { ...payload, id: payload.kind + '-' + started.toString(36) + Math.random().toString(36).slice(2, 7), createdAt: started, target: 'existing' };
     const key = `result:${job.id}`;
     const lease = `active:${job.id}`;
-    const foreground = safari && (job.kind === 'parking' || job.action === 'create' || job.verifyOnly);
+    const existingOnly = safari && job.kind === 'parking';
+    const foreground = safari && (job.action === 'create' || job.verifyOnly);
     if (foreground) { job.target = 'new'; job.requireMarker = true; }
     const alive = foreground ? null : await store.get('av-alive', null);
     const fallback = alive && started - alive.t < TAB_ALIVE_MS ? 4500 : 1600;
@@ -2071,19 +2083,14 @@
       if (dialog.tagName !== 'DIALOG') stop.className = 'main';
       if (dialog.tagName === 'DIALOG') footer.prepend(stop); else footer.before(stop);
     }
+    let manualLink;
     let closedAt = 0, lastUpdate = 0, lastChange = started, lastStage = '', opened = false, tab, finished = false, beat = 0, warned = false;
     try {
       if (foreground) {
         beat = Date.now();
         await store.set(lease, beat);
         const url = `${DEFAULT_GUESTS_URL}#s1826-job=${job.id}`;
-        if (parkingWindow) {
-          if (parkingWindow.closed || !dialog.open) throw new Error('Расчёт отменён — окно закрыто.');
-          tab = parkingWindow;
-          tab.location.replace(url);
-        } else {
-          tab = await openBackgroundTab(url, true);
-        }
+        tab = await openBackgroundTab(url, true);
         opened = true;
       }
       while (Date.now() - started < 20 * 60000) {
@@ -2101,10 +2108,11 @@
         }
         const now = Date.now();
         if (result.stage && (result.stage !== lastStage || result.at > lastUpdate)) {
+          manualLink?.remove();
           lastUpdate = result.at || 0;
           lastStage = result.stage; lastChange = now; warned = false; progress(lastStage, result);
         }
-        if (!warned && now - lastChange > 6500) {
+        if (!warned && (!existingOnly || lastStage) && now - lastChange > 6500) {
           warned = true;
           progress(`${lastStage || 'Жду запуска Авангарда'} Откройте вкладку Авангарда, если браузер приостановил её в фоне.`, result);
         }
@@ -2115,15 +2123,28 @@
             await store.set(`stop:${job.id}`, true);
             throw Object.assign(new Error('Авангард перестал отвечать'), { verify: Array.isArray(result.results) ? result.results : [] });
           }
+          if (existingOnly && !lastStage) throw new Error('Вкладка Авангарда не ответила. Откройте «Посетители» в Safari и повторите расчёт.');
           if (job.kind === 'parking' && lastStage) {
             throw new Error('Расчёт остановлен. Последний этап — ' + lastStage +
-              ' При повторе оставьте окно Авангарда активным до завершения расчёта.');
+              ' При повторе оставьте вкладку Авангарда активной до завершения расчёта.');
           }
           throw new Error(lastStage ? 'Авангард перестал отвечать. Проверьте вход.' :
             'Авангард не подтвердил запуск. Проверьте доступ скрипта к сайту и вход в аккаунт.');
         }
         if (now - beat >= 5000) { await store.set(lease, now); beat = now; }
-        if (!opened && now - started > fallback) {
+        if (existingOnly && !opened && !lastStage && now - started > 2000) {
+          opened = true;
+          progress('Перейдите на вкладку Авангарда → «Посетители». Если вкладки нет, откройте её по ссылке ниже. Расчёт продолжится автоматически.');
+          const link = document.createElement('a');
+          link.href = DEFAULT_GUESTS_URL;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.className = 's-textbtn';
+          link.textContent = 'Открыть Авангард';
+          dialog.querySelector('.s-footer').prepend(link);
+          manualLink = link;
+        }
+        if (!existingOnly && !opened && now - started > fallback) {
           const pending = await store.get('job', null);
           if (pending?.id !== job.id) throw new Error('Задание изменилось. Повторите сверку.');
           if (!pending.taken) {
@@ -2137,6 +2158,7 @@
       }
       throw new Error('Время ожидания истекло. Проверьте список перед повтором.');
     } finally {
+      manualLink?.remove();
       stop?.remove();
       await store.set(lease, 0);
       if (!finished) await store.set(key, { done: true, error: 'Сверка остановлена' });
@@ -2525,7 +2547,7 @@
     };
     parkingBusy = true;
     freshness.textContent = 'Данные ещё не запрашивались';
-    status.textContent = 'По одному номеру на строку. Расчёт только читает данные. Для добавления часов будет отдельная кнопка.' + (safari ? ' В Safari после подтверждения откроется временная вкладка Авангарда.' : '');
+    status.textContent = 'По одному номеру на строку. Расчёт только читает данные. Для добавления часов будет отдельная кнопка.' + (safari ? ' В Safari использую открытую вкладку Авангарда. Если её нет, покажу ссылку.' : '');
     copy.remove();
     const confirmList = make('textarea', 'parking-copy-text');
     confirmList.setAttribute('aria-label', 'Номера парковок для согласования');
@@ -2538,7 +2560,6 @@
     if (!numbers.length) status.textContent = 'В комментарии нет номеров. Введите госномер или три цифры.';
     const confirm = make('button', 's-textbtn', 'Подтвердить и рассчитать'); confirm.type = 'button';
     resultView.append(confirmList); footer.prepend(confirm);
-    let parkingWindow = null;
     const approved = await new Promise(resolve => {
       dialog.addEventListener('close', () => resolve(false), { once: true });
       confirm.onclick = () => {
@@ -2548,18 +2569,6 @@
           request = { ...request, plates: selected.plates, comment: numbers.join(' ') };
         } catch (error) { status.textContent = error.message; return; }
         confirm.disabled = true;
-        // Safari может потерять жест пользователя после ожидания GM-хранилища.
-        // Открываем пустое окно сразу, переход к Авангарду только после reserveJob.
-        if (safari) {
-          try {
-            parkingWindow = window.open('', '_blank', 'popup,width=920,height=720');
-            if (parkingWindow) {
-              parkingWindow.document.title = 'Расчёт парковки';
-              parkingWindow.document.body.textContent = 'Подключаюсь к Авангарду… Оставьте это окно открытым до завершения расчёта.';
-              parkingWindow.focus();
-            }
-          } catch { /* Если Safari не дал окно, остаётся стандартное открытие. */ }
-        }
         resolve(true);
       };
     });
@@ -2571,20 +2580,7 @@
     const wait = showWait(status, 'Подключаюсь к Авангарду…');
     try {
       const job = { kind: 'parking', numbers, plates: request.plates, from: request.day };
-      const focus = make('button', 's-textbtn', 'Показать Авангард');
-      focus.type = 'button';
-      if (parkingWindow) {
-        focus.onclick = () => { if (!parkingWindow.closed) parkingWindow.focus(); };
-        footer.prepend(focus);
-      }
-      let result;
-      try {
-        result = await dispatchOnce(job, wait.stage, dialog, parkingWindow);
-      } finally {
-        focus.remove();
-        // В том числе при отказе reserveJob до начала опроса.
-        try { if (parkingWindow && !parkingWindow.closed) parkingWindow.close(); } catch {}
-      }
+      const result = await dispatchJob(job, wait.stage, dialog);
       wait.stop();
       if (!dialog.open) return;
       showResult(result); copy.disabled = false;
