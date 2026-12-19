@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.16.2 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.16.3 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.16.2
+// @version      5.16.3
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.16.2';
+    const VERSION = '5.16.3';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -5018,8 +5018,16 @@
 
             const ok = await writeClipboard(lines.join('\n'));
 
-            if (ok) flashButton(button, 'copy-success', 'Скопировано');
-            else flashButton(button, 'copy-error', 'Не удалось скопировать');
+            if (!ok) return flashButton(button, 'copy-error', 'Не удалось скопировать');
+            flashButton(button, 'copy-success', 'Скопировано');
+            document.getElementById(TOAST_ID)?.remove();
+            const notice = document.createElement('div');
+            notice.id = TOAST_ID;
+            notice.setAttribute('role', 'status');
+            notice.style.cssText = 'position:fixed;bottom:18px;left:18px;z-index:2147483647;max-width:85vw;max-height:35vh;overflow:auto;background:#41171e;color:white;border-radius:12px;padding:12px 16px;font:14px/1.45 system-ui;white-space:pre-wrap;overflow-wrap:anywhere';
+            notice.textContent = ['✓ Скопировано', ...lines].join('\n');
+            document.body.append(notice);
+            setTimeout(() => notice.remove(), 5000);
         }
 
         /* Панель при наведении */
@@ -8440,6 +8448,7 @@
 
                 const ok = await copyText(text);
 
+                if (ok) showCopyToast(text, true);
                 copyButton.textContent = ok ? 'Скопировано ✓' : 'Не удалось';
                 clearTimeout(copyTimer);
                 copyTimer = setTimeout(() => { copyButton.textContent = 'Копировать'; }, 1500);
@@ -9934,9 +9943,8 @@
                     : '';
 
                 return `
-                    :root,
-                    html,
-                    body {
+                    html:root,
+                    html:root body {
                         ${declarations.join('\n')}
                         accent-color: ${color} !important;
                     }
@@ -10024,42 +10032,34 @@
 
         /* Запускается сразу (document-start), чтобы тема не мигала. */
         function init() {
-            if (started || !document.documentElement) return;
-
+            if (started) return;
             started = true;
-            installStyles();
 
-            /*
-             * Bitrix может заменить <head> или класс <html>: восстанавливаем
-             * стиль и класс. Наблюдаем только за самим <html> и <head> без
-             * subtree, иначе наблюдатель срабатывал бы на каждое изменение страницы.
-             */
-            let scheduled = false;
-
-            const observer = new MutationObserver(() => {
-                if (scheduled) return;
-
-                scheduled = true;
-
-                queueMicrotask(() => {
-                    scheduled = false;
-
-                    if (
-                        !document.getElementById(THEME_STYLE_ID) ||
-                        document.documentElement.classList.contains(HIDE_CLASS) !== hideEnabled
-                    ) {
-                        installStyles();
-                    }
-                });
+            // На document-start ещё может не быть даже <html>. Следим только
+            // за прямыми детьми документа, корня и текущего head.
+            let root, head;
+            const observer = new MutationObserver(sync);
+            function sync() {
+                const changed = root !== document.documentElement || head !== document.head;
+                if (changed) {
+                    root = document.documentElement;
+                    head = document.head;
+                    observer.disconnect();
+                    observer.observe(document, { childList: true });
+                    if (root) observer.observe(root, {
+                        childList: true, attributes: true, attributeFilter: ['class']
+                    });
+                    if (head) observer.observe(head, { childList: true });
+                }
+                if (!root) return;
+                const style = document.getElementById(THEME_STYLE_ID);
+                if (head && style && style.parentNode !== head) head.appendChild(style);
+                if (!style || root.classList.contains(HIDE_CLASS) !== hideEnabled) installStyles();
+            }
+            sync();
+            window.addEventListener('pageshow', event => {
+                if (event.persisted) reload();
             });
-
-            observer.observe(document.documentElement, {
-                childList: true,
-                attributes: true,
-                attributeFilter: ['class']
-            });
-
-            if (document.head) observer.observe(document.head, { childList: true });
 
             /* Другие окна и фреймы этого портала меняют те же ключи. */
             window.addEventListener('storage', event => {

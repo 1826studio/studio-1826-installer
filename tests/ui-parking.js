@@ -127,6 +127,7 @@ const { chromium } = require('playwright');
     assert.equal(await dialog.getByText('Парковка синхронизирована', { exact: true }).isEnabled(), false);
     await dialog.getByText('Скопировать для чата').click();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(await dialog.locator('.s1826p-copy-notice').textContent(), '✓ Скопировано\n' + copied);
     assert.doesNotMatch(copied, /Сверка с бронью|В товарах/);
     assert.match(copied, /300 ₽/);
     assert.match(copied, /А123ВС 777/);
