@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.12.1 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.13.0 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.12.1
+// @version      1.13.0
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.12.1';
+  const VERSION = '1.13.0';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -620,6 +620,7 @@
     let guests = await service.list(day);
     for (const label of [...new Set(labels)]) {
       if (!label || !NAME_LIKE.test(splitLabel(label).name)) throw new Error('В списке есть некорректное имя');
+      await progress(results, `Проверяю: ${label}`);
       let found = existingDayPass(guests, label, day);
       if (found) { results.push({ label, status: 'existing', id: found.id }); await progress(results); continue; }
       if (!create) { results.push({ label, status: 'missing' }); await progress(results); continue; }
@@ -628,7 +629,9 @@
       found = existingDayPass(guests, label, day);
       if (found) { results.push({ label, status: 'existing', id: found.id }); await progress(results); continue; }
       try {
+        await progress(results, `Оформляю: ${label}`);
         const id = await service.create(label, day);
+        await progress(results, `Подтверждаю оформление: ${label}`);
         let saved;
         for (let attempt = 0; attempt < 4; attempt++) {
           guests = await service.list(day);
@@ -1026,22 +1029,55 @@
     return t || null;
   }
 
+  // Только эта вкладка Авангарда может обновить себя; Bitrix не перезагружаем.
+  let avReloading = false;
+  let avWriteAttempted = false;
+  async function recoverAvanguard(reason) {
+    if (location.hostname !== 'my.avanguard.pro' || avReloading) return false;
+    const now = Date.now();
+    let history = [];
+    try { history = JSON.parse(readSession('s1826-reloads') || '[]'); } catch (e) {}
+    history = Array.isArray(history) ? history.filter(t => Number.isFinite(t) && now - t < 120000) : [];
+    if (history.length >= 2) return false;
+    avReloading = true;
+    writeSession('s1826-reloads', JSON.stringify([...history, now]));
+    const job = await store.get('job', null);
+    if (job && readSession(JOB_KEY) === job.id) {
+      const prev = await store.get(`result:${job.id}`, {});
+      if (!prev.done) await store.set(`result:${job.id}`, { ...prev, done: avWriteAttempted,
+        at: now, stage: `Связь прервалась: ${reason}. Перезагружаю Авангард (${history.length + 1}/2)…`,
+        ...(avWriteAttempted ? { error: 'Авангард обновляется. Оформление остановлено: проверьте список перед повтором, результат последней записи может быть неизвестен.' } : {}) });
+    }
+    // Даём окну Bitrix прочитать статус до обновления страницы.
+    setTimeout(() => location.reload(), 1200);
+    return true;
+  }
+
+  async function avConnectionFailure(message) {
+    if (await recoverAvanguard(message)) return new Promise(() => {});
+    throw new Error(`${message}. Автообновление не помогло — проверьте вход или соединение`);
+  }
+
   async function api(path, { method = 'GET', body } = {}) {
     const token = accessToken();
-    if (!token) throw new Error('нет входа в Авангард — войдите на сайте');
+    if (!token) return avConnectionFailure('Нет действующей сессии Авангарда');
+    if (method !== 'GET') avWriteAttempted = true;
     let res;
     try {
       res = await fetch(API_BASE + path, {
         method,
         headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(20000),
       });
     } catch (e) {
-      throw new Error('Авангард не отвечает (нет связи с api.avanguard.pro)');
+      return avConnectionFailure('Авангард не отвечает');
     }
-    if (res.status === 401) throw new Error('Авангард не пустил (вход устарел) — обновите страницу Авангарда');
+    if ([401, 419, 440].includes(res.status)) return avConnectionFailure('Сессия Авангарда устарела');
+    if (res.status >= 500) return avConnectionFailure(`Авангард ответил кодом ${res.status}`);
     let data = null;
     try { data = await res.json(); } catch (e) { /* не JSON */ }
+    if (data && data.error && /сесси|session|token|unauthori|обновите страницу/i.test(String(data.errorDescription || data.error))) return avConnectionFailure('Авангард просит обновить сессию');
     if (data && data.error) throw new Error(`сайт ответил: ${data.errorDescription || 'ошибка'}`);
     if (!res.ok) throw new Error(`сайт ответил кодом ${res.status}`);
     return data;
@@ -1147,6 +1183,8 @@
     const mine = await store.get('job', null); // если задание взяла другая вкладка Авангарда, она записала себя последней
     if (!mine || mine.id !== job.id || mine.takenBy !== AV_TAB_ID) return;
     existingBusy = true;
+    avWriteAttempted = false;
+    writeSession(JOB_KEY, job.id);
     const title = document.title;
     const save = (r) => store.set(`result:${job.id}`, r);
     try {
@@ -1205,6 +1243,7 @@
           return onGuestsPage() && accessToken() && siteLoadedGuests();
         }, 30000, 300);
         if (!ready) {
+          if (await recoverAvanguard('Не загрузился список посетителей')) return;
           await save({ ...prev, done: true, error: `Авангард не открыл список посетителей (вкладка на ${location.pathname}) — войдите в Авангард и попробуйте снова` });
           return;
         }
@@ -1248,6 +1287,13 @@
     beat();
     setInterval(beat, 2000);
     setInterval(() => { takeExistingJob().catch(() => {}); }, 1000);
+    let probing = false;
+    setInterval(async () => {
+      if (probing || existingBusy || avReloading || !onGuestsPage()) return;
+      probing = true;
+      try { await guestsOnDay(isoDate(new Date()), '', 1); } catch (e) { /* API ограничивает перезагрузки */ }
+      finally { probing = false; }
+    }, 30000);
   }
 
   /** Своя кнопка справа от «+ Новый посетитель», в том же стиле (классы берём у неё). */
@@ -1644,7 +1690,7 @@
     };
     if (!Array.isArray(job.labels) || job.labels.length > 500) throw new Error('Некорректный список пропусков');
     const run = () => reconcileDayPasses({ labels: job.labels, day: job.from, create: job.action === 'create' }, { list, create, wait: sleep },
-      results => save({ done: false, results, at: Date.now(), stage: `Проверено ${results.length} из ${job.labels.length}` }));
+      (results, current = '') => save({ done: false, results, at: Date.now(), stage: `${current || 'Проверка завершена'}. Готово ${results.length} из ${job.labels.length}; оформлено ${results.filter(r => r.status === 'created').length}` }));
     return job.action === 'create' && navigator.locks ? navigator.locks.request(`s1826-passes-${accountId()}-${job.from}`, run) : run();
   }
 
@@ -1658,7 +1704,7 @@
       while (Date.now() - started < 20 * 60000) {
         const result = await store.get(`result:${job.id}`, {});
         if (result.done) { if (result.error) throw new Error(result.error); return result; }
-        if (result.stage !== lastStage) { lastStage = result.stage; lastChange = Date.now(); if (result.stage) progress(result.stage); }
+        if (result.stage !== lastStage) { lastStage = result.stage; lastChange = Date.now(); if (result.stage) progress(result.stage, result); }
         if (Date.now() - lastChange > 90000) throw new Error('Авангард не отвечает. Проверьте вход и обновление скрипта');
         if (!opened && Date.now() - started > 8000) {
           const pending = await store.get('job', null);
@@ -1697,7 +1743,17 @@
     document.body.append(dialog); dialog.showModal();
     let busy = true;
     dialog.addEventListener('close', () => { if (!busy) { dialog.remove(); dailyPassBusy = false; } });
-    const progress = text => { status.textContent = text; };
+    const progress = (text, result) => {
+      status.textContent = text;
+      if (Array.isArray(result?.results)) {
+        for (const row of result.results) {
+          const line = [...list.children].find(el => el.dataset.label === row.label);
+          if (!line) continue;
+          const text = line.querySelector('span');
+          if (text) text.textContent = `${row.label} — ${row.status === 'created' ? '✓ оформлен' : row.status === 'existing' ? '✓ уже оформлен' : row.status === 'error' ? row.error : 'нужен пропуск'}`;
+        }
+      }
+    };
     try {
       const start = Date.parse(`${request.day}T00:00:00+03:00`);
       const deals = [];
@@ -1721,6 +1777,7 @@
       list.replaceChildren();
       for (const result of scan.results) {
         const label = make('label', 'daily-pass-line');
+        label.dataset.label = result.label;
         if (result.status === 'missing') { const check = document.createElement('input'); check.type = 'checkbox'; check.checked = true; check.value = result.label; label.append(check); }
         label.append(make('span', '', `${result.label} — ${result.status === 'existing' ? 'уже оформлен' : 'нужен пропуск'}`));
         list.append(label);

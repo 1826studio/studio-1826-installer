@@ -34,6 +34,7 @@ const { chromium } = require('playwright');
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       if (request.method() === 'POST') {
         const body = request.postDataJSON(); posts.push(body);
+        await new Promise(resolve => setTimeout(resolve, 900));
         assert.equal(body.dateStart, '2027-01-02T21:00:00.000Z'); assert.equal(body.dateFinish, '2027-01-03T20:59:59.000Z');
         const id = guests.length + 1; guests.push(guest(id, body.name, body.carNumber, body.carRegion));
         return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ result: { id } }) });
@@ -77,6 +78,9 @@ const { chromium } = require('playwright');
     await first.uncheck(); await first.check();
     await dialog.screenshot({ path: '/private/tmp/1826-daily-passes-preview.png' });
     await dialog.getByRole('button', { name: 'Оформить недостающие (3)', exact: true }).click();
+    await dialog.getByText(/Оформляю:.*Готово 0 из 3/).waitFor();
+    await dialog.getByText(/✓ оформлен/).first().waitFor();
+    assert.ok(posts.length < 3, 'готовые строки обновляются до окончания всей пачки');
     await page.waitForFunction(() => document.getElementById('s1826-daily-passes').textContent.includes('Оформлено: 3.'));
     assert.equal(posts.length, 3);
     assert.equal(posts.filter(p => p.carNumber === 'А123ВС').length, 0);
