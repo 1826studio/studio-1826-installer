@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.16.3 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.16.4 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.16.3
+// @version      5.16.4
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.16.3';
+    const VERSION = '5.16.4';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -4274,6 +4274,43 @@
         return { records, parkingRows, total: deals.length, excluded: deals.length - active.length, withoutHall };
     }
 
+    const UI_KEY = 'studio1826.v4.ui';
+    const VISIBILITY_QUERY = 'STUDIO1826_CALENDAR_VISIBILITY_QUERY';
+    const VISIBILITY_REPLY = 'STUDIO1826_CALENDAR_VISIBILITY';
+    function readUi() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(UI_KEY) || 'null');
+
+            return saved && typeof saved === 'object' ? saved : {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    // В слайдере календарь бывает вложен на несколько уровней. Передаём только
+    // флаг видимости, данные расчёта по-прежнему принимаем лишь от прямого iframe.
+    const calendarWindows = new Set();
+    function syncCalendarVisibility(off = readUi().off === true) {
+        for (const target of calendarWindows) {
+            if (target.closed) calendarWindows.delete(target);
+            else target.postMessage(encodeRequest({ type: VISIBILITY_REPLY, off }), APP_ORIGIN);
+        }
+    }
+
+    function initCalendarVisibility() {
+        window.addEventListener('message', event => {
+            if (event.origin !== APP_ORIGIN || !decodeRequest(event.data, VISIBILITY_QUERY) ||
+                !event.source || event.source.top !== window) return;
+            for (const target of calendarWindows) if (target.closed) calendarWindows.delete(target);
+            calendarWindows.add(event.source);
+            event.source.postMessage(encodeRequest({ type: VISIBILITY_REPLY, off: readUi().off === true }), APP_ORIGIN);
+        });
+        window.addEventListener('storage', event => {
+            if (event.key === UI_KEY || event.key === null) syncCalendarVisibility();
+        });
+        window.addEventListener('pageshow', () => syncCalendarVisibility());
+    }
+
     function startCollector() {
         if (window.__studio1826CollectorV3) return;
         trackErrors();
@@ -6331,7 +6368,7 @@
             document.getElementById('studio1826-notes')?.remove();
             let button = document.getElementById('studio1826-daily-passes-button');
             const host = document.querySelector('.place-select-container');
-            if (getCategoryFromBranch(document) !== 'P' || !host) {
+            if (scriptOff || getCategoryFromBranch(document) !== 'P' || !host) {
                 button?.remove();
                 document.querySelectorAll('.s26-daily-pass-host').forEach(node => node.classList.remove('s26-daily-pass-host'));
                 return;
@@ -6401,7 +6438,12 @@
         }
 
         window.addEventListener('message', event => {
-            if (event.origin !== MAIN_ORIGIN) return;
+            if (event.origin !== MAIN_ORIGIN || event.source !== window.top) return;
+            const visibility = decodeRequest(event.data, VISIBILITY_REPLY);
+            if (visibility) {
+                updateVisibility(visibility.off);
+                return;
+            }
 
             const request = decodeRequest(event.data);
 
@@ -6417,6 +6459,20 @@
             } finally {
                 sendPulse();
             }
+        });
+
+        function updateVisibility(off) {
+            if (typeof off !== 'boolean') return;
+            scriptOff = off;
+            applyOff();
+            ensureDailyPassButton();
+        }
+
+        const askVisibility = () => window.top.postMessage(encodeRequest({ type: VISIBILITY_QUERY }), MAIN_ORIGIN);
+        askVisibility();
+        window.addEventListener('pageshow', askVisibility);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) askVisibility();
         });
 
         function handleRequest(request) {
@@ -6465,8 +6521,7 @@
             }
 
             if (typeof request.off === 'boolean' && request.off !== scriptOff) {
-                scriptOff = request.off;
-                applyOff();
+                updateVisibility(request.off);
             }
 
             /* 5.3.0: плашки «на утро» (санитизация: длины и количество ограничены). */
@@ -6546,17 +6601,31 @@
          * при ошибке не выдаются за актуальные (интерфейс помечает их устаревшими).
          */
         /* 5.4.0: «вмешательство скрипта» в календаре можно скрыть тумблером возле кнопки «Выплата». */
-        let scriptOff = false; // читается из studio1826.v4.ui в create(): UI_KEY объявлен ниже
+        let scriptOff = readUi().off === true;
 
-        function setScriptOff(value) {
+        function setScriptOff(value, persist = true) {
             scriptOff = !!value;
-            writeUi({ off: scriptOff });
+            if (persist) {
+                writeUi({ off: scriptOff });
+                syncCalendarVisibility(scriptOff);
+            }
             document.querySelectorAll('.s26-off-toggle').forEach(button => {
                 button.setAttribute('aria-pressed', String(!scriptOff));
+                button.setAttribute('aria-checked', String(!scriptOff));
                 button.title = scriptOff ? 'Скрипт скрыт в календаре — нажмите, чтобы показать' : 'Скрыть всё, что скрипт рисует в календаре';
             });
             requestData(true);
         }
+
+        function restoreVisibility() {
+            const off = readUi().off === true;
+            if (off !== scriptOff) setScriptOff(off, false);
+        }
+        window.addEventListener('storage', event => {
+            if (event.key === UI_KEY || event.key === null) restoreVisibility();
+        });
+        window.addEventListener('pageshow', restoreVisibility);
+        window.addEventListener('focus', restoreVisibility);
 
         const DAY_TTL_MS = 60000;
         const DAY_STALE_MS = 5 * 60000;
@@ -6945,6 +7014,7 @@
                     type: 'button',
                     className: 's26-off-toggle',
                     role: 'switch',
+                    'aria-checked': String(!scriptOff),
                     'aria-pressed': String(!scriptOff),
                     'aria-label': 'Показывать скрипт в календаре'
                 }, [el('span', { className: 's26-knob' })]);
@@ -8856,19 +8926,8 @@
         }
 
         /* Состояние интерфейса (вкладка, оформление) — один ключ, поля не затирают друг друга. */
-        const UI_KEY = 'studio1826.v4.ui';
         const SKINS = ['light', 'dark'];
         const DEFAULT_SKIN = 'light';
-
-        function readUi() {
-            try {
-                const saved = JSON.parse(localStorage.getItem(UI_KEY) || 'null');
-
-                return saved && typeof saved === 'object' ? saved : {};
-            } catch (_) {
-                return {};
-            }
-        }
 
         function writeUi(patch) {
             try { localStorage.setItem(UI_KEY, JSON.stringify({ ...readUi(), ...patch })); } catch (_) {}
@@ -8912,6 +8971,7 @@
                         type: 'button',
                         className: 's26-off-toggle s-head-toggle',
                         role: 'switch',
+                        'aria-checked': String(!scriptOff),
                         'aria-pressed': String(!scriptOff),
                         'aria-label': 'Показывать скрипт в календаре'
                     }, [el('span', { className: 's26-knob' })]),
@@ -9116,7 +9176,7 @@
             }));
 
             root.querySelector('.s-head-toggle').addEventListener('click', () => setScriptOff(!scriptOff));
-            setScriptOff(scriptOff);
+            setScriptOff(scriptOff, false);
 
             root.querySelector('.s-collapse').addEventListener('click', () => {
                 setCollapsed(root, !collapsed);
@@ -10092,6 +10152,8 @@
 
     if (IS_BROWSER) {
         if (location.hostname === '1826studio.bitrix24.ru') THEME.init();
+
+        if (location.origin === MAIN_ORIGIN && window === window.top) initCalendarVisibility();
 
         let launch = function () {
             if (

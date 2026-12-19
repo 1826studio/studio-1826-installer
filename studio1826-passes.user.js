@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.3 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.4 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.3
+// @version      1.16.4
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.3';
+  const VERSION = '1.16.4';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -2051,7 +2051,7 @@
     const job = { ...payload, id: payload.kind + '-' + started.toString(36) + Math.random().toString(36).slice(2, 7), createdAt: started, target: 'existing' };
     const key = `result:${job.id}`;
     const lease = `active:${job.id}`;
-    const foreground = safari && (job.action === 'create' || job.verifyOnly);
+    const foreground = safari && (job.kind === 'parking' || job.action === 'create' || job.verifyOnly);
     if (foreground) { job.target = 'new'; job.requireMarker = true; }
     const alive = foreground ? null : await store.get('av-alive', null);
     const fallback = alive && started - alive.t < TAB_ALIVE_MS ? 4500 : 1600;
@@ -2261,7 +2261,8 @@
     const stage = text => avReloading ? undefined : store.set(`result:${job.id}`, { done: false, stage: text });
     await stage('Читаю журнал въездов и выездов…');
     const logs = await parkingPages('log/access', { subjectAccountId: accountId(), entityType: 'guest',
-      start: new Date(start - 86400000).toISOString(), finish: period.dateFinish });
+      start: new Date(start - 86400000).toISOString(), finish: period.dateFinish },
+      (page, pages) => stage('Читаю журнал въездов и выездов · ' + page + ' из ' + pages));
     const rows = [];
     // Не больше трёх параллельных поисков, порядок строк сохраняется.
     for (let offset = 0; offset < job.numbers.length; offset += 3) {
@@ -2442,7 +2443,7 @@
       return node;
     };
     const head = make('div', 's-head');
-    const heading = make('span', '', 'Парковка'); heading.id = 's1826-parking-heading';
+    const heading = make('span', '', 'Парковка · v' + VERSION); heading.id = 's1826-parking-heading';
     const close = make('button', 's-textbtn', 'Закрыть'); close.type = 'button'; close.onclick = () => dialog.close();
     head.append(heading, close);
     const body = make('div', 's-body');
@@ -2513,7 +2514,7 @@
     };
     parkingBusy = true;
     freshness.textContent = 'Данные ещё не запрашивались';
-    status.textContent = 'По одному номеру на строку. Расчёт только читает данные. Для добавления часов будет отдельная кнопка.';
+    status.textContent = 'По одному номеру на строку. Расчёт только читает данные. Для добавления часов будет отдельная кнопка.' + (safari ? ' В Safari после подтверждения откроется временная вкладка Авангарда.' : '');
     copy.remove();
     const confirmList = make('textarea', 'parking-copy-text');
     confirmList.setAttribute('aria-label', 'Номера парковок для согласования');
