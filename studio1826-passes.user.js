@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.6 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.7 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.6
+// @version      1.16.7
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.6';
+  const VERSION = '1.16.7';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1952,6 +1952,95 @@
   // Окно ввода перерисовывается при смене диалога, поэтому следим за страницей и вставляем заново.
   const LINES_BUTTONS = '.bx-imol-textarea-buttons';
 
+  // Только штатное завершение текущей открытой линии. Заголовок Bitrix
+  // пересоздаётся для каждого dialogId, даже если URL окна не меняется.
+  function installLineClose() {
+    const finishSelector = '[data-testid="openlines-header-finish-btn"], .bx-imol-header-actions [data-slot-id="finish"]';
+    const sendSelector = '.bx-im-textarea-send-button';
+    const buttons = new Map();
+    let pending, timer;
+    function reset() {
+      if (!pending) return;
+      clearTimeout(timer);
+      const { button } = pending;
+      pending = null;
+      button.removeAttribute('data-confirm');
+      button.title = 'Закрыть диалог в два нажатия';
+      button.setAttribute('aria-label', button.title);
+    }
+    function target(row) {
+      const area = row.closest('.bx-im-textarea__container');
+      const send = area?.querySelector(sendSelector);
+      if (!send || !send.getClientRects().length || send.closest('[inert], [aria-hidden=true]')) return;
+      const scope = area.closest('.bx-imol-content-default-openlines__container') ||
+        area.closest('.bx-imol-content-openlines, .bx-imol-content-openlines__container, .bx-im-content-chat__container, .bx-im-content-chat');
+      if (!scope) return;
+      const controls = [...scope.querySelectorAll(finishSelector)].filter(el =>
+        el.getClientRects().length && !el.closest('[inert], [hidden], [aria-hidden=true]') && getComputedStyle(el).visibility === 'visible');
+      if (controls.length !== 1 || controls[0].matches(':disabled, [aria-disabled=true], [aria-busy=true]')) return;
+      return { send, finish: controls[0], key: dialogKey() || row.closest('[data-dialog-id]')?.dataset.dialogId || '' };
+    }
+    function create(row, send) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 's1826-line-close';
+      button.title = 'Закрыть диалог в два нажатия';
+      button.setAttribute('aria-label', button.title);
+      button.innerHTML = '<svg width="62%" height="62%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/><path d="M4 12l5 5L20 6"/></svg><span role="status">Нажмите ещё раз</span>';
+      for (const name of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick']) {
+        button.addEventListener(name, e => e.stopPropagation());
+      }
+      button.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.stopPropagation();
+          if (e.repeat) e.preventDefault();
+        }
+      });
+      button.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const current = target(row);
+        const previous = pending;
+        reset();
+        if (!current || current.send !== send || !row.isConnected) return;
+        if (previous?.button === button && previous.finish === current.finish &&
+            previous.key === current.key && performance.now() < previous.until) {
+          current.finish.click();
+          return;
+        }
+        pending = { button, ...current, until: performance.now() + 4000 };
+        button.dataset.confirm = 'true';
+        button.title = 'Нажмите ещё раз, чтобы закрыть диалог';
+        button.setAttribute('aria-label', button.title);
+        timer = setTimeout(reset, 4000);
+      };
+      send.append(button);
+      return button;
+    }
+    document.addEventListener('pointerdown', e => {
+      if (pending && !pending.button.contains(e.target)) reset();
+    }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') reset(); }, true);
+    window.addEventListener('blur', reset);
+    document.addEventListener('visibilitychange', reset);
+    return () => {
+      for (const [row, button] of buttons) {
+        const current = row.isConnected && target(row);
+        if (pending?.button === button && (pending.finish !== current?.finish || pending.key !== current?.key)) reset();
+        if (!current || button.parentElement !== current.send) {
+          if (pending?.button === button) reset();
+          buttons.delete(row);
+          button.remove();
+        }
+      }
+      for (const row of document.querySelectorAll(LINES_BUTTONS)) {
+        if (buttons.has(row)) continue;
+        const current = target(row);
+        if (current && !current.send.querySelector('.s1826-line-close')) buttons.set(row, create(row, current.send));
+      }
+    };
+  }
+
   let previewCache;
   async function runDayPassJob(job, save, localStop = null) {
     let firstRead = true, latest = null;
@@ -2607,6 +2696,21 @@
       requestParking({ detail: JSON.stringify(request) });
     });
     addStyle(PARKING_BOARD_CSS + PARKING_BOARD_CSS.replaceAll('s1826-parking-board', 's1826-daily-passes') + PANEL_CSS + `
+      .bx-im-textarea__content:has(.s1826-line-close) .bx-im-textarea__top { padding-right: 36px; }
+      .bx-im-textarea-send-button > .s1826-line-close {
+        position:absolute; bottom:calc(100% + 5px); left:50%; transform:translateX(-50%); z-index:4;
+        width:clamp(22px,82%,31px); aspect-ratio:1; height:auto; padding:0; margin:0; border:0;
+        border-radius:50%; display:grid; place-items:center; background:#e74450; color:white; cursor:pointer;
+        box-shadow:0 1px 3px #8f16272b; transition:background .15s, box-shadow .15s;
+      }
+      .s1826-line-close:hover, .s1826-line-close[data-confirm] { background:#c92337; box-shadow:0 0 0 3px #e744502e; }
+      .s1826-line-close:focus-visible { outline:2px solid #aa1023; outline-offset:2px; }
+      .s1826-line-close svg { pointer-events:none; }
+      .s1826-line-close span, .s1826-line-close path+path, .s1826-line-close[data-confirm] path:first-child { display:none; }
+      .s1826-line-close[data-confirm] path+path { display:inline; }
+      .s1826-line-close[data-confirm] span { display:block; position:absolute; right:calc(100% + 8px); top:50%;
+        transform:translateY(-50%); padding:5px 9px; border-radius:8px; background:#ac1d30; color:white;
+        font:600 12px/1.35 system-ui; white-space:nowrap; pointer-events:none; }
       .s1826p-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; margin-left: 6px; padding: 0 10px;
         border: 1px solid rgba(31,111,235,.35); border-radius: 12px; background: rgba(31,111,235,.08); color: #1f6feb;
         font: 600 12px system-ui; white-space: nowrap; cursor: pointer; }
@@ -2620,7 +2724,9 @@
     let bk = null;
     const bookings = () => bk || (bk = createBookingsPanel());
 
+    const syncClose = installLineClose();
     const inject = () => {
+      syncClose();
       // Старую плавающую кнопку удаляем: URL сделки сохраняется при переходах Bitrix.
       document.getElementById('s1826-parking-deal-open')?.remove();
       for (const row of document.querySelectorAll(LINES_BUTTONS)) {
