@@ -99,6 +99,7 @@ const { chromium } = require('playwright');
     await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     guests.splice(2);
+    await worker.evaluate(() => { const now = Date.now; Date.now = () => now() + 11000; });
     await button.click();
     await dialog.getByText('Оформить недостающие (3)', { exact: true }).click();
     await page.waitForFunction(() => document.getElementById('s1826-daily-passes').textContent.includes('Оформляю:'));

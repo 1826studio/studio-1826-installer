@@ -55,3 +55,38 @@ test('проверяет ещё раз перед созданием; ошибк
   const failed = await reconcileDayPasses({ labels: ['Иванов Иван', 'Петров Петр'], day, create: true }, { list: async () => [], create: async () => { throw new Error('offline'); }, wait: async () => {} });
   assert.equal(failed.results.length, 1); assert.equal(failed.results[0].status, 'error');
 });
+
+test('машину успел оформить другой оператор, после отказа POST список продолжается', async () => {
+  const car = 'Машина · А123ВС 777';
+  const guests = [], writes = [];
+  const out = await reconcileDayPasses({ labels: [car, 'Петров Петр'], day, create: true }, {
+    list: async () => [...guests],
+    create: async label => {
+      writes.push(label);
+      if (label === car) { guests.push(guest('Водитель', 'А123ВС')); throw Error('Уже есть'); }
+      guests.push(guest(label));
+    },
+    wait: async () => {}
+  });
+  assert.deepEqual(out.results.map(r => r.status), ['existing', 'created']);
+  assert.deepEqual(writes, [car, 'Петров Петр']);
+});
+
+test('без подтверждения машины в списке ошибка не превращается в успех', async () => {
+  const out = await reconcileDayPasses({ labels: ['Машина · А123ВС 777'], day, create: true }, {
+    list: async () => [], create: async () => { throw Error('Отказ'); }
+  });
+  assert.equal(out.results[0].status, 'error');
+});
+
+test('комментарий дополняется один раз, смена диалога и другая дата блокируют запись', async () => {
+  const { commentPlan, appendComment } = require('../studio1826-passes.user.js');
+  const deal = { ID: '42', COMMENTS: 'Текст\nА123ВС777', UF_CRM_DATETIME_START: day + 'T10:00:00+03:00' };
+  const labels = ['Иванов Иван · А123ВС 777', 'Петров Петр'];
+  const preview = commentPlan(deal, '42', day, labels);
+  assert.equal(preview.after, 'Текст\nА123ВС777\nИванов Иван\nПетров Петр');
+  assert.deepEqual(commentPlan({ ...deal, COMMENTS: preview.after }, '42', day, labels).lines, []);
+  assert.throws(() => commentPlan(deal, '42', '2020-03-04', labels), /дата/);
+  const rest = async method => { assert.equal(method, 'crm.deal.get'); return deal; };
+  await assert.rejects(appendComment(rest, '42', day, labels, preview, () => false), /изменился/);
+});

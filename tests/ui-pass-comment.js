@@ -1,0 +1,88 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const source = require('node:fs').readFileSync(require.resolve('../studio1826-passes.user.js'), 'utf8');
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  try {
+    const context = await browser.newContext({ permissions: ['clipboard-read'] });
+    context.setDefaultTimeout(9000);
+    const store = new Map(), writes = [], errors = [], posts = [], opened = [];
+    const guests = [{ id: 1, name: 'Другой Гость', carNumber: 'В123ТТ', carRegion: '99',
+      dateStart: '2027-01-02T21:00:00Z', dateFinish: '2027-01-03T20:59:59Z' }];
+    const deal = { ID: '42', TITLE: 'Аренда №42', COMMENTS: '<b>Сохранить текст</b><br>Иванов Иван', UF_CRM_DATETIME_START: '2027-01-03T12:00:00+03:00' };
+    await context.exposeBinding('getJob', (_, k, d) => store.get(k) ?? d);
+    await context.exposeBinding('setJob', (_, k, v) => { store.set(k, v); });
+    await context.exposeBinding('openTab', (_, url) => { opened.push(url); });
+    await context.exposeBinding('restMock', (_, method, params) => {
+      if (method === 'crm.deal.list') return [deal];
+      if (method === 'crm.deal.get') return deal;
+      if (method === 'crm.deal.update') { writes.push(params); deal.COMMENTS = params.fields.COMMENTS; return true; }
+      throw Error(method);
+    });
+    await context.addInitScript(() => {
+      window.GM = { getValue: window.getJob, setValue: window.setJob, openInTab: async url => { await window.openTab(url); window.openedJob = url; } };
+      window.BX = { rest: { callMethod: (method, params, cb) => window.restMock(method, params).then(data => cb({ data: () => data })) } };
+    });
+    context.on('page', p => p.on('pageerror', e => errors.push(String(e))));
+    await context.route('**/*', route => {
+      const req = route.request();
+      if (req.url().startsWith('https://api.avanguard.pro/')) {
+        const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+        if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        if (req.method() === 'POST') {
+          const body = req.postDataJSON(); posts.push(body);
+          guests.push({ ...body, id: guests.length + 1 });
+        }
+        return route.fulfill({ headers, json: { result: req.method() === 'POST' ? { id: guests.length } : guests } });
+      }
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<div style="margin-top:650px"><a class="bx-im-attach-link__link" href="/crm/deal/details/42/">Аренда №42</a><a href="/crm/deal/details/43/">Аренда №43</a><div class="bx-imol-textarea-buttons"></div></div>' });
+    });
+    const worker = await context.newPage();
+    await worker.goto('https://my.avanguard.pro/account/354/guests');
+    await worker.evaluate(() => localStorage.setItem('access_token', 'TEST_ONLY'));
+    await worker.addScriptTag({ content: source });
+    const page = await context.newPage();
+    await page.goto('https://1826studio.bitrix24.ru/?IM_DIALOG=chat1');
+    await page.addScriptTag({ content: source });
+    await page.getByText('🎫 Оформить пропуск').click();
+    const ui = page.locator('#s1826p-bx');
+    await ui.locator('.from').fill('2027-01-03');
+    await ui.locator('textarea').fill('Иванов Иван А123ВС777\nПетров Петр');
+    await ui.locator('.start').click();
+    await ui.getByText('Да, оформить').click();
+    await ui.getByText(/уже оформлен, пропускаю/).waitFor();
+    const select = ui.locator('select');
+    await select.selectOption('42');
+    assert.equal(await select.locator('option').count(), 3);
+    assert.deepEqual(posts.map(p => p.name), ['Петров Петр']);
+    assert.equal(opened.length, 0);
+    const add = ui.getByText('Добавить имена к комментарию');
+    await add.click();
+    await ui.getByText('Отмена', { exact: true }).click();
+    assert.equal(writes.length, 0);
+    await add.click();
+    await ui.getByText('Да, добавить').waitFor();
+    deal.COMMENTS += '<br>Изменение оператора';
+    await ui.getByText('Да, добавить').click();
+    await ui.getByText(/комментарий изменился/).waitFor();
+    assert.equal(writes.length, 0);
+    await add.click();
+    await ui.getByText('Да, добавить').click();
+    await ui.getByText(/Прежний текст сохранён/).waitFor();
+    assert.deepEqual(writes, [{ id: '42', fields: { COMMENTS: '<b>Сохранить текст</b><br>Иванов Иван<br>Изменение оператора<br>А123ВС 777<br>Петров Петр' } }]);
+    await add.click();
+    await ui.getByText(/Все имена и номера уже есть/).waitFor();
+    assert.equal(writes.length, 1);
+    await worker.close();
+    await ui.locator('textarea').fill('Тестовый Гость');
+    await ui.locator('.start').click();
+    await ui.getByText('Да, оформить').click();
+    await page.waitForFunction(() => !!window.openedJob);
+    assert.equal(store.get('job').target, 'new');
+    assert.equal(opened.length, 1);
+    assert.deepEqual(errors, []);
+    console.log('PASS: existing car, next guest, chat selection, cancel, preserve HTML, no duplicate, tab fallback');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

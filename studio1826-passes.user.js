@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.14.0 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.15.0 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.14.0
+// @version      1.15.0
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.14.0';
+  const VERSION = '1.15.0';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -663,6 +663,18 @@
         if (!saved) throw new Error('сайт принял запрос, но пропуск не подтверждён в списке');
         results.push({ label, status: 'created', id: saved.id || id });
       } catch (e) {
+        // Второй оператор мог оформить машину между чтением и POST.
+        if (splitLabel(label).plate) {
+          try {
+            guests = await service.list(day);
+            const existing = existingDayPass(guests, label, day);
+            if (existing) {
+              results.push({ label, status: 'existing', id: existing.id });
+              await progress(results);
+              continue;
+            }
+          } catch { /* сохраняем исходную ошибку */ }
+        }
         results.push({ label, status: 'error', error: e.message });
         await progress(results);
         break; // После неопределённой записи не создаём повторно и останавливаем пачку.
@@ -764,7 +776,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { confirmedCars, passCarDigits, buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
+    module.exports = { commentPlan, appendComment, confirmedCars, passCarDigits, buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
       apiPeriod, parseApiTime, dayBounds, guestCoversDay, matchingPasses, eventKind, parkedTime, formatDuration, guestsForRow, pageWorldCode, pickDoneMessage, donePool, placeDoneMessage, hallFromProducts, bxDateTime, dealSummary, dealLine, sortDeals, VERSION };
     return;
   }
@@ -822,7 +834,13 @@
     .s1826p { position: fixed; z-index: 99999; width: 360px; max-height: 80vh; display: none; flex-direction: column;
       gap: 8px; padding: 14px; border-radius: 12px; background: #fff; color: #222; font: 14px system-ui;
       box-shadow: 0 8px 30px rgba(0,0,0,.25); }
-    .s1826p.open { display: flex; }
+    .s1826p.open { display: flex; overflow:auto; max-width:calc(100vw - 45px); }
+    .s1826p.open > * { flex-shrink:0; }
+    .s1826p select, .s1826p progress { width:100%; min-width:0; }
+    .s1826p select { padding:7px; border:1px solid #c9d4e6; border-radius:7px; color:#222; background:white; }
+    .s1826p .append-pass { display:grid; gap:7px; padding-top:8px; border-top:1px solid #ddd; }
+    .s1826p .append-pass[hidden] { display:none; }
+    .s1826p .confirm-title { white-space:pre-wrap; overflow-wrap:anywhere; }
     .s1826p h3 { margin: 0; font-size: 15px; display: flex; justify-content: space-between; }
     .s1826p h3 button { border: 0; background: none; font-size: 16px; cursor: pointer; color: #888; }
     .s1826p textarea { width: 100%; height: 130px; box-sizing: border-box; font: 13px system-ui; padding: 6px; }
@@ -925,6 +943,7 @@
           clipNote = 'Буфер: нет доступа (разрешите сайту буфер обмена) — вставьте ⌘V / Ctrl+V';
         }
       }
+      if (ui.running || (clip && ui.area.value.trim())) return;
       const text = prefillText(selected, clip, dropped);
       if (!text) { if (clipNote) ui.summary.textContent = clipNote; return; }
       ui.area.value = text;
@@ -935,6 +954,13 @@
 
     /** Открыть/закрыть над элементом (значок в окне ввода сообщения) */
     ui.openAt = (anchor, selected = '') => {
+      if (!ui.running) {
+        if (ui.chat !== undefined && ui.chat !== dialogKey()) {
+          ui.setBatch?.(null); ui.area.value = ''; ui.status.replaceChildren(); ui.meter.hidden = true; ui.refresh();
+        }
+        ui.chat = dialogKey(); ui.anchor = anchor;
+      }
+      if (ui.running) return;
       if (panel.classList.contains('open')) { panel.classList.remove('open'); return; }
       ui.prefill(selected);
       panel.classList.add('open');
@@ -946,6 +972,7 @@
     };
     /** Открыть/закрыть под кнопкой (кнопка «Пропуска списком» на странице Авангарда) */
     ui.openBelow = (anchor, selected = '') => {
+      if (ui.running) return;
       if (panel.classList.contains('open')) { panel.classList.remove('open'); return; }
       ui.prefill(selected);
       panel.classList.add('open');
@@ -983,13 +1010,15 @@
 
     ui.setRunning = (running, label) => {
       ui.running = running;
+      panel.querySelector('.close').disabled = running;
+      ui.start.disabled = running;
       ui.area.disabled = ui.from.disabled = ui.to.disabled = running;
       dayButtons.forEach((b) => { b.disabled = running; });
       if (running) ui.start.textContent = label || 'Стоп'; else ui.refresh();
     };
 
     /** Подтверждение внутри панели (родной confirm() замораживает страницу). Resolve: true — «Да». */
-    ui.confirm = (title, names) => new Promise((resolve) => {
+    ui.confirm = (title, names, accept = 'Да, оформить') => new Promise((resolve) => {
       const box = document.createElement('div');
       box.className = 'confirm';
       const heading = document.createElement('div');
@@ -1001,14 +1030,16 @@
       row.className = 'row';
       const yes = document.createElement('button');
       yes.className = 'main yes';
-      yes.textContent = 'Да, оформить';
+      yes.textContent = accept;
       const no = document.createElement('button');
       no.className = 'main no';
       no.textContent = 'Отмена';
       row.append(yes, no);
       box.append(heading, list, row);
+      if (panel.querySelector('.confirm')) { resolve(false); return; }
       ui.start.hidden = true;
       ui.start.parentNode.insertBefore(box, ui.start);
+      box.scrollIntoView({ block: 'nearest' });
       const done = (answer) => { box.remove(); ui.start.hidden = false; resolve(answer); };
       yes.addEventListener('click', () => done(true));
       no.addEventListener('click', () => done(false));
@@ -1022,7 +1053,8 @@
         const before = info[name] && info[name].before;
         const earlier = before === undefined ? '' : before ? ` · раньше на эту дату уже был${before > 1 ? ` (${before})` : ''}` : ' · раньше не было';
         const li = document.createElement('li');
-        if (r === 'ok') { li.className = 'ok'; li.textContent = `✓ ${name} — оформлен${earlier}`; }
+        if (r === 'existing') { li.className = 'ok'; li.textContent = `✓ ${name} — уже оформлен, пропускаю`; }
+        else if (r === 'ok') { li.className = 'ok'; li.textContent = `✓ ${name} — оформлен${earlier}`; }
         else if (r === 'work') { li.className = 'work'; li.textContent = `… ${name}`; }
         else if (r && r.startsWith('err:')) { li.className = 'err'; li.textContent = `✗ ${name} — не оформлен: ${r.slice(4)}${earlier}`; }
         else { li.textContent = name; }
@@ -1031,6 +1063,18 @@
     };
 
     ui.start.addEventListener('click', () => onStart(ui));
+    ui.summary.setAttribute('role', 'status');
+    ui.meter = document.createElement('progress'); ui.meter.hidden = true;
+    ui.summary.after(ui.meter);
+    ui.history = document.createElement('details');
+    ui.history.innerHTML = '<summary>Последние действия в этой вкладке</summary><ol></ol>';
+    ui.history.className = 'hint'; ui.footer.before(ui.history);
+    ui.log = message => {
+      const item = document.createElement('li');
+      item.textContent = new Date().toLocaleTimeString('ru-RU') + ' · ' + message;
+      const list = ui.history.querySelector('ol'); list.prepend(item);
+      if (list.children.length > 10) list.lastChild.remove();
+    };
     ui.refresh();
     return ui;
   }
@@ -1143,6 +1187,9 @@
     let before;
     try {
       await stage('проверяю, был ли пропуск');
+      if (plate && existingDayPass(await guestsOnDay(iso, passCarDigits(plate.number)), label, iso)) {
+        return { ok: true, existing: true, before: 1 };
+      }
       before = matchingPasses(await guestsOnDay(iso, search), name, iso, plate);
       // Как кнопка «Сохранить»: даты — начало и конец местного дня в UTC; спецномер — тот же carNumber без маски
       const { start, end } = dayBounds(iso);
@@ -1176,13 +1223,13 @@
     const results = { ...(prev.results || {}) };
     const info = { ...(prev.info || {}) };
     for (const name of names) {
-      if (results[name] === 'ok') continue;
+      if (results[name] === 'ok' || results[name] === 'existing') continue;
       if (shouldStop()) break;
-      // Дубли не пропускаем: по решению Ильи пропуск оформляется всегда, «был ли раньше» только показываем
+      // Совместимость с заданиями от старой вкладки Bitrix.
       results[name] = 'work';
       const stage = (text) => report({ results, info, stage: `${name}: ${text}` });
       const r = await createPass(name, iso, stage);
-      results[name] = r.ok ? 'ok' : `err:${r.error}`;
+      results[name] = r.existing ? 'existing' : r.ok ? 'ok' : `err:${r.error}`;
       if (r.before !== undefined) info[name] = { before: r.before };
       await report({ results, info, stage: '' });
       if (!r.ok) break;
@@ -1320,7 +1367,7 @@
     sync();
     setInterval(sync, 1000);
     startParkingColumn();
-    const beat = () => { if (onGuestsPage() && accessToken()) store.set('av-alive', { id: AV_TAB_ID, t: Date.now() }); };
+    const beat = () => { if (onGuestsPage() && accessToken()) store.set('av-alive', { id: AV_TAB_ID, version: VERSION, t: Date.now() }); };
     beat();
     setInterval(beat, 2000);
     setInterval(() => { takeExistingJob().catch(() => {}); }, 1000);
@@ -1364,33 +1411,10 @@
       position: { panel: {} },
       async onStart(ui) {
         if (ui.running) { stop = true; ui.start.textContent = 'Останавливаю…'; return; }
-        const { names } = parseNames(ui.area.value);
-        const date = ui.from.value;
-        if (!(await ui.confirm(`Оформить ${names.length} чел. на ${humanDate(date)}?`, names))) return;
         stop = false;
-        ui.setRunning(true, 'Стоп');
-        ui.summary.textContent = 'Авангард: проверяю связь…';
-        const problem = await checkAvanguard(date);
-        let out = { results: {}, info: {} };
-        if (problem) ui.summary.textContent = `Авангард: ${problem}`;
-        else {
-          out = await runBatch(names, date, (r) => { ui.showStatus(names, r.results, r.info); ui.summary.textContent = r.stage || ''; }, () => stop);
-        }
-        ui.setRunning(false);
-        // В поле остаются только неоформленные — можно поправить и запустить снова
-        const left = names.filter((n) => out.results[n] !== 'ok');
-        ui.area.value = left.join('\n');
-        ui.refresh();
-        ui.showStatus(names, out.results, out.info);
-        ui.summary.textContent = problem ? `Авангард: ${problem}` : doneText(names, out.results);
+        await manualPasses(ui, () => stop);
       },
     });
-  }
-
-  function doneText(names, results) {
-    const ok = names.filter((n) => results[n] === 'ok').length;
-    return ok === names.length ? `Готово: оформлено ${ok} из ${names.length}, сайт подтвердил каждый.`
-      : `Оформлено ${ok} из ${names.length}. Неоформленные остались в поле — можно запустить снова.`;
   }
 
   // ── Авангард: часы машины на парковке за сегодня ──────────────────────────
@@ -1712,17 +1736,30 @@
   // Окно ввода перерисовывается при смене диалога, поэтому следим за страницей и вставляем заново.
   const LINES_BUTTONS = '.bx-imol-textarea-buttons';
 
-  async function runDayPassJob(job, save) {
+  let previewCache;
+  async function runDayPassJob(job, save, localStop = null) {
     const list = async day => {
       const start = Date.parse(`${day}T00:00:00+03:00`);
-      return parkingPages('guests', { accountId: accountId(), dateStart: new Date(start).toISOString(), dateFinish: new Date(start + 86400000 - 1).toISOString(),
+      const key = accountId() + '/' + day;
+      if (job.action === 'check' && previewCache?.key === key && Date.now() - previewCache.at < 10000) return previewCache.rows;
+      const rows = await parkingPages('guests', { accountId: accountId(), dateStart: new Date(start).toISOString(), dateFinish: new Date(start + 86400000 - 1).toISOString(),
         search: '', mine: 'false', onlyCars: 'false', showArchived: 'false', sort: '' });
+      if (job.action === 'check') {
+        previewCache = { key, at: Date.now(), rows };
+        setTimeout(() => { if (previewCache?.rows === rows) previewCache = null; }, 10000);
+      }
+      return rows;
     };
     const create = async (label, day) => {
       const { name, plate } = splitLabel(label);
       const start = Date.parse(`${day}T00:00:00+03:00`);
       const body = { accountId: accountId(), name, type: 'full', login: '', dateStart: new Date(start).toISOString(), dateFinish: new Date(start + 86400000 - 1000).toISOString() };
       if (plate) Object.assign(body, { carNumber: plate.number, carRegion: plate.region });
+      previewCache = null;
+      if (localStop) {
+        if (localStop() || !onGuestsPage()) throw new Error('Оформление остановлено');
+        return (await api('guests', { method: 'POST', body }))?.result;
+      }
       const active = await store.get('job', null);
       const lease = await store.get(`active:${job.id}`, 0);
       if (await store.get(`stop:${job.id}`, false) || active?.id !== job.id || !lease || Date.now() - lease > 30000 || !onGuestsPage()) {
@@ -1733,7 +1770,7 @@
     };
     if (!Array.isArray(job.labels) || job.labels.length > 500) throw new Error('Некорректный список пропусков');
     if (!onGuestsPage()) throw new Error('Откройте посетителей нужного аккаунта Авангарда');
-    const run = () => reconcileDayPasses({ labels: job.labels, day: job.from, create: job.action === 'create' }, { list, create, wait: sleep, stopped: () => store.get(`stop:${job.id}`, false) },
+    const run = () => reconcileDayPasses({ labels: job.labels, day: job.from, create: job.action === 'create' }, { list, create, wait: sleep, stopped: localStop || (() => store.get(`stop:${job.id}`, false)) },
       (results, current = '') => job.action !== 'create' && results.length % 25 ? undefined : save({ done: false, results, at: Date.now(), stage: `${current || 'Проверка завершена'}. Готово ${results.length} из ${job.labels.length}; оформлено ${results.filter(r => r.status === 'created').length}` }));
     return job.action === 'create' && navigator.locks ? navigator.locks.request(`s1826-passes-${accountId()}-${job.from}`, run) : run();
   }
@@ -1774,6 +1811,9 @@
     const lease = `active:${job.id}`;
     const alive = await store.get('av-alive', null);
     const fallback = alive && started - alive.t < TAB_ALIVE_MS ? 4500 : 1600;
+    if (alive && started - alive.t < TAB_ALIVE_MS && alive.version !== VERSION)
+      throw new Error('Вкладки используют разные версии «Пропусков». Обновите скрипт и перезагрузите Bitrix и Авангард.');
+    progress(fallback === 4500 ? 'Авангард на связи. Передаю задание…' : 'Проверяю доступность вкладки Авангарда…');
     await reserveJob(job);
     const stop = job.action === 'create' ? document.createElement('button') : null;
     if (stop) {
@@ -1783,12 +1823,14 @@
         try { await store.set(`stop:${job.id}`, true); }
         catch { stop.disabled = false; stop.textContent = 'Не удалось остановить. Повторить'; }
       };
-      dialog.querySelector('.s-footer').prepend(stop);
+      const footer = dialog.querySelector('.s-footer, .footer');
+      if (dialog.tagName !== 'DIALOG') stop.className = 'main';
+      if (dialog.tagName === 'DIALOG') footer.prepend(stop); else footer.before(stop);
     }
     let lastChange = started, lastStage = '', opened = false, tab, finished = false, beat = 0;
     try {
       while (Date.now() - started < 20 * 60000) {
-        if (!dialog.open) throw new Error('Сверка закрыта');
+        if (dialog.tagName === 'DIALOG' ? !dialog.open : !dialog.isConnected) throw new Error('Сверка закрыта');
         const result = await store.get(key, {});
         if (result.done) {
           finished = true;
@@ -1838,10 +1880,11 @@
     const body = make('div', 's-body'); body.append(make('div', 's-title', `Павелецкая · ${humanDate(request.day)}`));
     const status = make('div', 's-muted', 'Читаю все бронирования выбранного дня…'); status.setAttribute('role', 'status');
     const list = make('div', 'daily-pass-list');
+    const meter = make('progress', ''); meter.style.width = '100%'; meter.hidden = true;
     const issues = make('div', 's-muted');
     const create = make('button', 's-textbtn', 'Оформить недостающие'); create.type = 'button'; create.disabled = true;
     const footer = make('div', 's-footer eq-actions'); footer.append(create);
-    body.append(status, list, issues); dialog.append(head, body, footer);
+    body.append(status, meter, list, issues); dialog.append(head, body, footer);
     dialog.dataset.skin = document.getElementById('studio1826-widget-v3')?.dataset.skin || 'light';
     document.body.append(dialog); dialog.showModal();
     let busy = true;
@@ -1851,6 +1894,7 @@
     const progress = (text, result) => {
       wait.stage(text);
       if (Array.isArray(result?.results)) {
+        meter.value = result.results.length;
         for (const row of result.results) {
           const line = lines.get(row.label);
           if (!line) continue;
@@ -1908,9 +1952,11 @@
         try {
           protectWrite(dialog, true);
           for (const input of list.querySelectorAll('input')) input.disabled = true;
+          meter.max = labels.length; meter.value = 0; meter.hidden = false;
           create.textContent = 'Идёт оформление…';
           wait = showWait(status, `Оформляю выбранные пропуска (${labels.length}). Жду Авангард…`);
           const out = await dispatchJob({ kind: 'daily-passes', from: request.day, labels, action: 'create' }, progress, dialog);
+          meter.value = out.results.length;
           const added = out.results.filter(r => r.status === 'created').length;
           const skipped = out.results.filter(r => r.status === 'existing').length;
           const failed = out.results.filter(r => r.status === 'error');
@@ -1947,20 +1993,25 @@
     const logs = await parkingPages('log/access', { subjectAccountId: accountId(), entityType: 'guest',
       start: new Date(start - 86400000).toISOString(), finish: period.dateFinish });
     const rows = [];
-    for (const number of job.numbers) {
-      const expected = job.plates?.[number];
-      await stage(`Проверяю ${expected || number} · ${rows.length + 1} из ${job.numbers.length}`);
-      const guests = await parkingPages('guests', { accountId: accountId(), ...period, search: number,
-        mine: 'false', onlyCars: 'true', showArchived: 'true', sort: '' });
-      const matches = guests.filter(g => passCarDigits(g.carNumber, g.carRegion) === number && (!expected || parkingPlate(g) === expected));
-      const plates = new Set(matches.map(parkingPlate));
-      if (!matches.length) { rows.push({ number: expected || number, error: 'номер не найден' }); continue; }
-      if (plates.size > 1) { rows.push({ number: [...plates].join(', '), error: 'несколько машин с одинаковыми цифрами — уточните номер' }); continue; }
-      const ids = new Set(matches.map(g => String(g.id)));
-      const events = logs.filter(e => ids.has(String(e.entity && e.entity.id)));
-      const time = parkedTime(events, start, until);
-      if (!time.seen) { rows.push({ number: [...plates][0], error: 'нет въездов/выездов для расчёта' }); continue; }
-      rows.push({ number: [...plates][0], ...time });
+    // Не больше трёх параллельных поисков, порядок строк сохраняется.
+    for (let offset = 0; offset < job.numbers.length; offset += 3) {
+      const group = job.numbers.slice(offset, offset + 3);
+      await stage(`Проверяю ${group.map(n => job.plates?.[n] || n).join(', ')} · ${offset + group.length} из ${job.numbers.length}`);
+      const batch = await Promise.all(group.map(async number => {
+        const expected = job.plates?.[number];
+        const guests = await parkingPages('guests', { accountId: accountId(), ...period, search: number,
+          mine: 'false', onlyCars: 'true', showArchived: 'true', sort: '' });
+        const matches = guests.filter(g => passCarDigits(g.carNumber, g.carRegion) === number && (!expected || parkingPlate(g) === expected));
+        const plates = new Set(matches.map(parkingPlate));
+        if (!matches.length) { return { number: expected || number, error: 'номер не найден' }; }
+        if (plates.size > 1) { return { number: [...plates].join(', '), error: 'несколько машин с одинаковыми цифрами — уточните номер' }; }
+        const ids = new Set(matches.map(g => String(g.id)));
+        const events = logs.filter(e => ids.has(String(e.entity && e.entity.id)));
+        const time = parkedTime(events, start, until);
+        if (!time.seen) { return { number: [...plates][0], error: 'нет въездов/выездов для расчёта' }; }
+        return { number: [...plates][0], ...time };
+      }));
+      rows.push(...batch);
     }
     const snapshot = { until: Math.min(until, end), calculatedAt: Date.now() };
     return { text: parkingReport(rows, job.from, snapshot), rows, day: job.from, ...snapshot };
@@ -2305,6 +2356,10 @@
       } else if (float) { float.remove(); float = null; }
       // Ушли из линий — панель закрываем (если она не работает)
       if (ui && !ui.running && !document.querySelector(LINES_BUTTONS)) ui.panel.classList.remove('open');
+      if (ui && !ui.running && ui.panel.classList.contains('open')) {
+        if (ui.chat !== dialogKey()) ui.panel.classList.remove('open');
+        else ui.syncRentals?.();
+      }
       if (bk && noRow && !float) bk.panel.classList.remove('open');
       // Сменился диалог — панель броней показывает уже нового клиента
       if (bk && bk.panel.classList.contains('open') && bk.key !== dialogKey()) bk.load();
@@ -2567,88 +2622,163 @@
     return ui;
   }
 
-  function createBitrixPanel() {
-    return buildPanel({
-      id: 's1826p-bx',
-      toggleText: null,
-      single: true,
-      defaultDate: isoDate(addDays(new Date(), 1)),
-      position: { panel: {} },
-      async onStart(ui) {
-        if (ui.running) return;
-        const { names } = parseNames(ui.area.value);
-        const date = ui.from.value;
-        if (!(await ui.confirm(`Оформить пропуска на ${humanDate(date)}?`, names))) return;
-
-        lastRunCount = names.length;
-        const job = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), names, from: date, to: date, createdAt: Date.now() };
-        // Уже открытая вкладка Авангарда (в ней есть вход) — работаем в ней, новую не открываем
-        const alive = await store.get('av-alive', null);
-        const reuse = !!alive && Date.now() - (alive.t || 0) < TAB_ALIVE_MS;
-        job.target = reuse ? 'existing' : 'new';
-        try { await reserveJob(job); } catch (error) { ui.summary.textContent = error.message; return; }
-        await store.set(`result:${job.id}`, { done: false, results: {} });
-        ui.setRunning(true, 'Оформляю в Авангарде…');
-        ui.showStatus(names, {});
-        let tab = null;
-        const openNew = async () => {
-          const url = await store.get('guestsUrl', DEFAULT_GUESTS_URL);
-          ui.summary.textContent = 'Авангард: открываю вкладку…';
-          tab = await openBackgroundTab(`${url}#s1826-job=${job.id}`);
-        };
-        if (reuse) {
-          ui.summary.textContent = 'Авангард: использую открытую вкладку…';
-          // Вкладка в фоне может «спать»: если за 8 с не взяла задание — открываем новую, как раньше
-          let took = false;
-          for (let i = 0; i < 16 && !took; i++) {
-            await sleep(500);
-            const j = await store.get('job', null);
-            took = !!(j && j.id === job.id && j.taken);
-          }
-          if (!took) {
-            await store.set('job', { ...job, target: 'new', createdAt: Date.now() });
-            await openNew();
-          }
-        } else {
-          await openNew();
-        }
-
-        // Ждём результаты; если вкладка Авангарда 60 с ничего не сообщает — сдаёмся
-        let lastChange = Date.now();
-        let lastSeen = '';
-        let last = null;
-        for (;;) {
-          await sleep(700);
-          const res = await store.get(`result:${job.id}`, null);
-          const seen = JSON.stringify(res);
-          if (seen !== lastSeen) { lastSeen = seen; lastChange = Date.now(); }
-          if (res) {
-            ui.showStatus(names, res.results || {}, res.info || {});
-            ui.summary.textContent = res.stage ? `Авангард · ${res.stage}` : 'Авангард: открываю вкладку…';
-            last = res;
-          }
-          if (res && res.done) break;
-          if (Date.now() - lastChange > 60000) {
-            const j = await store.get('job', null);
-            const started = j && j.id === job.id && j.taken;
-            last = { ...(res || {}), done: true,
-              error: started
-                ? 'Вкладка Авангарда запустилась, но 60 с ничего не сообщает. Откройте её и посмотрите, что на странице.'
-                : 'Вкладка Авангарда не запустила скрипт (задание не взято). Проверьте, что скрипт включён для my.avanguard.pro и вы вошли в аккаунт, и запустите снова.' };
-            break;
-          }
-        }
-        // Фоновая вкладка Авангарда больше не нужна
-        try { if (tab && tab.close) tab.close(); } catch (e) { /* закроется сама или останется */ }
-        ui.setRunning(false);
-        const results = (last && last.results) || {};
-        const left = names.filter((n) => results[n] !== 'ok');
-        ui.area.value = left.join('\n');
-        ui.refresh();
-        ui.showStatus(names, results, (last && last.info) || {});
-        ui.summary.textContent = last && last.error ? last.error : doneText(names, results);
-      },
+  function commentPlan(deal, id, day, labels) {
+    if (String(deal?.ID) !== id || !Object.hasOwn(deal, 'COMMENTS') ||
+        (deal.COMMENTS != null && typeof deal.COMMENTS !== 'string')) throw new Error('Не удалось прочитать комментарий брони');
+    if (bxDateTime(deal.UF_CRM_DATETIME_START)?.iso !== day || deal.STAGE_SEMANTIC_ID === 'F' ||
+        /^(?:C\d+:)?(LOSE|APOLOGY)$/.test(deal.STAGE_ID)) throw new Error('Бронь отменена или дата не совпадает с пропусками');
+    const before = deal.COMMENTS ?? '';
+    const plain = before.replace(/<br\b[^>]*>|<\/p>|<\/div>/gi, '\n').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ');
+    const cars = new Set();
+    const words = plain.replace(new RegExp(PLATE_IN_TEXT.source, 'gi'), (match, prefix) => {
+      const p = parsePlate(match);
+      if (p) cars.add(plateKey(p.number, p.region));
+      return prefix;
     });
+    const people = new Set(words.split(/[\n,;]+/).map(line => normalize(line.replace(/·/g, ' '))));
+    const lines = [];
+    for (const label of labels) {
+      const { name, plate } = splitLabel(label);
+      if (!NAME_LIKE.test(name)) throw new Error('Проверьте имя в списке');
+      const key = normalize(name);
+      const car = plate && plateKey(plate.number, plate.region);
+      if (key !== 'машина' && !people.has(key)) { people.add(key); lines.push(name); }
+      if (car && !cars.has(car)) { cars.add(car); lines.push(car); }
+    }
+    const sep = /<(?:br|p|div|span|b|strong|a)\b/i.test(before) ? '<br>' : '\n';
+    return { before, lines, after: before + (lines.length && before ? sep : '') + lines.join(sep) };
+  }
+
+  async function appendComment(rest, id, day, labels, preview, valid) {
+    const current = commentPlan(await rest('crm.deal.get', { id }), id, day, labels);
+    if (!current.lines.length) return 0;
+    if (!valid() || current.before !== preview.before || current.after !== preview.after)
+      throw new Error('Диалог или комментарий изменился. Повторите просмотр.');
+    try {
+      await rest('crm.deal.update', { id, fields: { COMMENTS: current.after } });
+    } catch { /* даже при потере ответа проверяем запись, не повторяя её */ }
+    const saved = await rest('crm.deal.get', { id }).catch(() => null);
+    if (String(saved?.ID) !== id || saved.COMMENTS !== current.after)
+      throw new Error('Не удалось подтвердить сохранение. Проверьте комментарий брони №' + id + ' вручную.');
+    return current.lines.length;
+  }
+
+  function rentalIds(anchor) {
+    if (!anchor?.isConnected || !anchor.getClientRects().length) return [];
+    const scope = anchor.closest('.bx-im-dialog-chat__container, .bx-im-content-chat, .bx-imol-content-openlines, [data-dialog-id]') || document;
+    const ids = new Set();
+    for (const a of scope.querySelectorAll('a[href*="/crm/deal/details/"]')) {
+      if (!a.getClientRects().length || a.closest('[aria-hidden=true], .s1826p') || a.origin !== location.origin) continue;
+      const match = /^\/crm\/deal\/details\/(\d+)\/?$/.exec(a.pathname);
+      if (match && (a.classList.contains('bx-im-attach-link__link') || /аренда/i.test(a.textContent))) ids.add(match[1]);
+    }
+    return [...ids];
+  }
+
+  function installCommentAction(ui) {
+    const box = document.createElement('section');
+    box.className = 'append-pass'; box.hidden = true;
+    box.innerHTML = '<select aria-label="Бронирование для комментария"></select><button type="button" class="main">Добавить имена к комментарию</button><div class="hint" role="status"></div>';
+    const [select, button, note] = box.children;
+    ui.status.after(box);
+    let batch;
+    const valid = (item, id) => !!item && item === batch && item.key === dialogKey() && rentalIds(item.anchor).includes(id);
+    function options() {
+      if (!batch || ui.running) return;
+      const ids = batch.key === dialogKey() ? rentalIds(batch.anchor) : [];
+      const signature = JSON.stringify(ids.map(id => [id, dealCache.get(id)?.at]));
+      if (box.dataset.ids === signature) return;
+      box.dataset.ids = signature;
+      const old = select.value;
+      select.replaceChildren(new Option('Выберите бронь из диалога…', ''));
+      for (const id of ids) {
+        const summary = dealCache.get(id)?.summary;
+        select.add(new Option('Аренда №' + id + (summary ? ' · ' + dealLine(summary) : ''), id));
+      }
+      select.value = ids.includes(old) ? old : '';
+      button.disabled = !select.value;
+      note.textContent = ids.length ? 'Добавятся только подтверждённые имена и номера. Сначала покажем список.' : 'Откройте в этом диалоге сообщение со ссылкой «Аренда №…».';
+    }
+    ui.syncRentals = options;
+    ui.setBatch = item => {
+      batch = item; box.hidden = !item; delete box.dataset.ids; select.value = '';
+      if (item) options();
+    };
+    select.onchange = () => { button.disabled = !select.value; };
+    button.onclick = async () => {
+      const item = batch, id = select.value;
+      if (ui.running || !id || !valid(item, id)) { note.textContent = 'Проверьте выбранный диалог и бронь.'; return; }
+      ui.setRunning(true, 'Работаю с комментарием…');
+      select.disabled = button.disabled = true;
+      const wait = showWait(note, 'Читаю комментарий брони №' + id + '…');
+      try {
+        const deal = await bitrixRest('crm.deal.get', { id });
+        const preview = commentPlan(deal, id, item.day, item.labels);
+        wait.stop();
+        if (!preview.lines.length) { note.textContent = 'Все имена и номера уже есть в комментарии.'; return; }
+        if (!valid(item, id)) throw new Error('Диалог сменился. Запись отменена.');
+        note.textContent = 'Проверьте дополнение к комментарию.';
+        const title = 'Аренда №' + id + ' · ' + humanDate(item.day) + '\n' + dealLine(dealSummary(deal, item.day)) + '\nДобавить в конец комментария';
+        if (!await ui.confirm(title, preview.lines, 'Да, добавить')) { note.textContent = 'Отменено. Комментарий не изменён.'; return; }
+        note.textContent = 'Сохраняю и проверяю комментарий…';
+        const save = () => appendComment(bitrixRest, id, item.day, item.labels, preview, () => valid(item, id));
+        const count = navigator.locks ? await navigator.locks.request('s1826-comment-' + id, save) : await save();
+        note.textContent = count ? 'Бронь №' + id + ' · добавлено строк ' + count + '. Прежний текст сохранён.' : 'Все записи уже есть.';
+        ui.log('Бронь №' + id + ' · добавлено строк ' + count);
+      } catch (error) { note.textContent = error.message; }
+      finally { wait.stop(); select.disabled = false; ui.setRunning(false); button.disabled = !valid(item, id); }
+    };
+  }
+
+  async function manualPasses(ui, local = false) {
+    if (ui.running) return;
+    const { names, invalid } = parseNames(ui.area.value);
+    const date = ui.from.value, key = local ? '' : dialogKey(), anchor = ui.anchor;
+    if (!names.length || invalid.length || !date) return;
+    ui.setRunning(true, 'Подтверждение…');
+    if (!await ui.confirm('Оформить недостающие пропуска на ' + humanDate(date) + '? Уже действующие будут пропущены.', names)) {
+      ui.setRunning(false); return;
+    }
+    if (!local && (key !== dialogKey() || !anchor?.isConnected)) {
+      ui.setRunning(false); ui.summary.textContent = 'Диалог изменился. Проверьте список.'; return;
+    }
+    ui.setBatch?.(null);
+    if (!local) lastRunCount = names.length;
+    ui.start.disabled = !local;
+    ui.start.textContent = local ? 'Остановить после текущего' : 'Проверяю пропуска…';
+    ui.meter.hidden = false; ui.meter.max = names.length; ui.meter.value = 0;
+    const wait = showWait(ui.summary, 'Подключаюсь к Авангарду…');
+    let rows = [], problem = '', stopped = false;
+    const render = (text, result) => {
+      if (Array.isArray(result?.results)) rows = result.results;
+      ui.meter.value = rows.length;
+      const results = Object.fromEntries(rows.map(r => [r.label, r.status === 'error' ? 'err:' + r.error : r.status === 'existing' ? 'existing' : 'ok']));
+      ui.showStatus(names, results);
+      if (text) wait.stage(text);
+    };
+    render('');
+    try {
+      const job = { kind: 'daily-passes', from: date, labels: names, action: 'create' };
+      const out = local ? await runDayPassJob(job, r => render(r.stage, r), local) : await dispatchJob(job, render, ui.panel);
+      stopped = out.stopped;
+      render('', out);
+    } catch (error) { problem = error.message; }
+    finally { wait.stop(); ui.setRunning(false); }
+    const ready = rows.filter(r => ['created', 'existing'].includes(r.status)).map(r => r.label);
+    const existing = rows.filter(r => r.status === 'existing').length;
+    ui.area.value = names.filter(n => !ready.includes(n)).join('\n');
+    ui.refresh();
+    const summary = 'Оформлено ' + (ready.length - existing) + ' · уже были ' + existing + ' · осталось ' + (names.length - ready.length);
+    ui.summary.textContent = (problem || (stopped ? 'Остановлено' : '')) + ' ' + summary;
+    ui.log((problem ? 'Ошибка · ' : stopped ? 'Остановлено · ' : '') + summary);
+    if (!local && ready.length && key === dialogKey()) ui.setBatch({ key, anchor, labels: ready, day: date });
+  }
+
+  function createBitrixPanel() {
+    const ui = buildPanel({ id: 's1826p-bx', toggleText: null, single: true, defaultDate: isoDate(addDays(new Date(), 1)),
+      position: { panel: {} }, onStart: ui => manualPasses(ui) });
+    installCommentAction(ui);
+    return ui;
   }
 
   /**
