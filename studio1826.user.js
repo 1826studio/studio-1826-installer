@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.16.1 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.16.2 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.16.1
+// @version      5.16.2
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.16.1';
+    const VERSION = '5.16.2';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -2716,7 +2716,7 @@
         window.addEventListener('message', receive);
         const timer = setTimeout(() => {
             window.removeEventListener('message', receive);
-            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.12.1, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
+            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.14.0, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
             notice.addEventListener('click', () => notice.remove(), { once: true });
         }, 3000);
         window.top.postMessage(encodeRequest({ type: messageType, id, comment, day, booking, branch: kind === 'daily-passes' ? 'P' : undefined }), MAIN_ORIGIN);
@@ -4930,7 +4930,8 @@
                     const calculate = event => {
                         event.preventDefault(); event.stopPropagation();
                         const comment = parseCard(card).comment;
-                        const day = calendarDayIso(readSelectedDate(document));
+                        const day = calendarPassDay(document);
+                        if (!day) { window.alert('Не удалось определить дату парковки. Выберите день в календаре.'); return; }
                         requestBookingParking(comment, day, { hall: parseCard(card).hallFull, start: timingMap.get(card)?.start ?? null });
                     };
                     for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick']) {

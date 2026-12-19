@@ -45,7 +45,7 @@ const { chromium } = require('playwright');
       const result = request.url().includes('/log/access?') ? [
         { entity: { id: 1 }, time: '2026-12-19T07:00:00+03:00', event: 21 },
         { entity: { id: 1 }, time: '2026-12-19T08:16:00+03:00', event: 22 }
-      ] : [{ id: 1, carNumber: 'A123BC', carRegion: '777' }];
+      ] : [{ id: 2, carNumber: 'В123ТТ', carRegion: '99' }, { id: 1, carNumber: 'A123BC', carRegion: '777' }];
       return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ result, paginator: { totalPages: 1 } }) });
     });
     const worker = await context.newPage();
@@ -82,6 +82,10 @@ const { chromium } = require('playwright');
     console.log('car clicked');
     const dialog = page.locator('dialog[data-s1826-parking]');
     await dialog.waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await car.click();
+    await dialog.waitFor({ state: 'visible' });
     assert.equal(store.get('job'), undefined, 'до согласования задание не отправляется');
     assert.equal(await dialog.getByLabel('Номера парковок для согласования').inputValue(), 'А123ВС 777');
     await dialog.getByLabel('Номера парковок для согласования').fill('');
@@ -109,6 +113,10 @@ const { chromium } = require('playwright');
     assert.equal(await dialog.locator('.parking-plate').evaluate(el => getComputedStyle(el).color), await dialog.evaluate(el => getComputedStyle(el).color));
     await dialog.screenshot({ path: '/private/tmp/1826-parking-design-dark.png' });
     await dialog.getByText('Добавить 1 ч · 150 ₽', { exact: true }).waitFor();
+    page.once('dialog', prompt => prompt.dismiss());
+    await dialog.getByText('Добавить 1 ч · 150 ₽', { exact: true }).click();
+    assert.equal(crmCalls.some(c => c.method === 'crm.item.productrow.add'), false);
+    page.once('dialog', prompt => { assert.match(prompt.message(), /Бронь №42/); return prompt.accept(); });
     await dialog.getByText('Добавить 1 ч · 150 ₽', { exact: true }).click();
     await dialog.getByText('Парковка синхронизирована', { exact: true }).waitFor();
     assert.equal(crmCalls.filter(c => c.method === 'crm.item.productrow.add').length, 1);
@@ -119,6 +127,7 @@ const { chromium } = require('playwright');
     assert.equal(await dialog.getByText('Парковка синхронизирована', { exact: true }).isEnabled(), false);
     await dialog.getByText('Скопировать для чата').click();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.doesNotMatch(copied, /Сверка с бронью|В товарах/);
     assert.match(copied, /300 ₽/);
     assert.match(copied, /А123ВС 777/);
     assert.match(copied, /19.12.2026, 09:00:00 МСК/);

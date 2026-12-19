@@ -50,3 +50,18 @@ test('сбой подтверждения записи не приводит к 
   const broken = async (method, params) => method === 'crm.item.productrow.add' ? {} : db.rest(method, params);
   await assert.rejects(() => addMissingParking(broken, 42, request, report, initial), /Не удалось подтвердить/);
 });
+
+test('согласование списка сохраняет ведущие нули и не пропускает ошибочные строки', () => {
+  const { confirmedCars } = require('../studio1826-passes.user.js');
+  assert.deepEqual(confirmedCars('A007BC 77\n345'), { numbers: ['007', '345'], plates: { '007': 'А007ВС 77', '345': null } });
+  assert.throws(() => confirmedCars('123\nошибка'), /строку/);
+  assert.throws(() => confirmedCars('А123ВС777\nВ123ТТ99'), /Совпадают/);
+});
+
+test('та же тройка цифр у другой машины и другая цена блокируют запись', async () => {
+  const initial = [{ ...parking(1), PRICE: 120 }];
+  const db = fake(initial);
+  await assert.rejects(addMissingParking(db.rest, 42, { ...request, plates: { 123: 'В123ТТ 99' } }, report, initial), /номера/);
+  await assert.rejects(addMissingParking(db.rest, 42, request, report, initial), /цену/);
+  assert.equal(db.calls.some(c => c.method === 'crm.item.productrow.add'), false);
+});
