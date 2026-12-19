@@ -16,9 +16,11 @@ const { chromium, webkit } = require('playwright');
             const url = new URL(route.request().url());
             if (!route.request().isNavigationRequest()) return route.abort();
             const body = url.href === app ?
-                '<button aria-pressed="true">Павелецкая</button><div class="place-select-container"></div><div class="s26-icons">test</div>' :
+                '<button aria-pressed="true">Павелецкая</button><div class="place-select-container"></div><div class="deal-item-contaner"><div class="reserve-title-label">Зал 100 (П)</div><div class="reserve-phone-label">Парковка, 1 ч <b>КОМ: А123ВС777</b></div></div>' :
                 url.pathname === '/popup' ? '<iframe src="/slider"></iframe>' : '<iframe src="' + app + '"></iframe>';
-            return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><body>' + body + '</body></html>' });
+            const intercept = url.pathname === '/workspace' ?
+                '<script>window.addEventListener("message", e => e.stopImmediatePropagation())</script>' : '';
+            return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><body>' + intercept + body + '</body></html>' });
         });
         await context.addInitScript({ path: path.join(__dirname, '../studio1826.user.js') });
         const main = await context.newPage();
@@ -30,7 +32,7 @@ const { chromium, webkit } = require('playwright');
             await frame.waitForFunction(hidden =>
                 document.documentElement.classList.contains('s26-off') === hidden &&
                 document.querySelector('#studio1826-booking-style-v3')?.sheet?.disabled === hidden &&
-                (getComputedStyle(document.querySelector('.s26-icons')).display === 'none') === hidden &&
+                !!document.querySelector('.s26-ico-car') !== hidden &&
                 !!document.querySelector('#studio1826-daily-passes-button') !== hidden,
                 off, { timeout: 5000 });
         }
@@ -38,6 +40,19 @@ const { chromium, webkit } = require('playwright');
         await verify(main, false);
         await toggle(main);
         await verify(main, true);
+        const workspace = await context.newPage();
+        await workspace.setViewportSize({ width: 750, height: 600 });
+        await workspace.goto(portal + '/workspace');
+        await verify(workspace, true);
+        const child = workspace.frames().find(f => f.url() === app);
+        await child.evaluate(() => {
+            document.documentElement.className = 'workspace';
+            const style = document.getElementById('studio1826-booking-style-v3');
+            document.head.append(style);
+            document.body.append(document.querySelector('.deal-item-contaner').cloneNode(true));
+            window.dispatchEvent(new Event('resize'));
+        });
+        await verify(workspace, true);
         const popup = await context.newPage();
         await popup.setViewportSize({ width: 650, height: 480 });
         await popup.goto(portal + '/popup');
@@ -50,10 +65,12 @@ const { chromium, webkit } = require('playwright');
         await toggle(second);
         await verify(main, false);
         await verify(popup, false);
+        await verify(workspace, false);
         assert.equal(await main.locator('.s-head-toggle').getAttribute('aria-checked'), 'true');
         await toggle(main);
         await verify(popup, true);
         await verify(second, true);
+        await verify(workspace, true);
         assert.deepEqual(errors, []);
         console.log('PASS', browser.browserType().name(), 'nested slider, reload, two calendar windows');
     } finally { await browser.close(); }

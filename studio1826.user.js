@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.16.4 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.16.5 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.16.4
+// @version      5.16.5
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.16.4';
+    const VERSION = '5.16.5';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -4318,7 +4318,14 @@
 
         let features = loadFeatures();
         /* 5.4.0: тумблер «скрыть вмешательство скрипта» — календарь в исходном виде. */
-        let scriptOff = false;
+        // «Рабочее место» может создать ещё один календарь без прямой связи с панелью.
+        // В пределах портала iframe приложения разделяют один ключ видимости.
+        const calendarOffKey = 'studio1826.calendar.off';
+        function cachedOff() {
+            try { return localStorage.getItem(calendarOffKey) === '1'; }
+            catch { return false; }
+        }
+        let scriptOff = cachedOff();
         const OFF_STYLE_ID = 'studio1826-off-style';
 
         function applyOff() {
@@ -4327,7 +4334,11 @@
             [BOOKING_STYLE_ID, STAGE_STYLE_ID].forEach(id => {
                 const node = document.getElementById(id);
 
-                if (node) node.disabled = scriptOff;
+                if (!node) return;
+                // Chrome при переносе style в другой head создаёт новый CSSStyleSheet.
+                const media = scriptOff ? 'not all' : 'all';
+                if (node.media !== media) node.media = media;
+                node.disabled = scriptOff;
             });
 
             if (!document.getElementById(OFF_STYLE_ID)) {
@@ -5233,6 +5244,7 @@
         }
 
         function showPanel(card) {
+            if (scriptOff) return;
             clearTimeout(panelHideTimer);
 
             if (hoveredCard && hoveredCard !== card) hoveredCard.classList.remove('s26-hovered');
@@ -5296,6 +5308,7 @@
         ];
 
         document.addEventListener('mouseover', event => {
+            if (scriptOff) return;
             const card = event.target?.closest?.('.deal-item-contaner');
 
             if (!card || card.contains(event.relatedTarget)) return;
@@ -5372,10 +5385,12 @@
 
             if (node.textContent !== css) node.textContent = css;
 
+            node.media = scriptOff ? 'not all' : 'all';
             node.disabled = scriptOff;
         }
 
         function applyStages(refreshPrices = false) {
+            if (scriptOff) return;
             document.querySelectorAll('.deal-item-contaner').forEach(card => {
                 const stage = stageOfCard(card);
                 const checkBalance = features.balanceAlert && stage === 'done';
@@ -5536,6 +5551,7 @@
         }
 
         function renderArrows() {
+            if (scriptOff) return;
             if (!features.arrows) {
                 if (arrowLayer && arrowLayer.isConnected) arrowLayer.replaceChildren();
 
@@ -5993,6 +6009,7 @@
         }
 
         function renderMoves(list) {
+            if (scriptOff) return;
             if (features.moveArrows && tomorrowTiles.length) {
                 renderTomorrowTiles(list);
                 return;
@@ -6162,8 +6179,20 @@
 
         window.addEventListener('resize', () => renderMoves(lastCardList));
 
+        function clearCalendarDecorations() {
+            document.querySelectorAll('.s26-badges, .s26-icons, .deal-item-contaner .booking-copy-button, .s26-handoff, .s26-arrows, .s26-moves, .s26-tiles, .s26-hall-eq')
+                .forEach(node => node.remove());
+            lastCardList = [];
+            panel.hidden = true;
+            if (hoveredCard) hidePanel(0);
+        }
+
         function processCards() {
             const cardList = computeReuse();
+            if (scriptOff) {
+                clearCalendarDecorations();
+                return cardList.map(e => e.card);
+            }
 
             cardList.forEach(({ card, info }) => {
                 renderBadges(card, info);
@@ -6412,6 +6441,7 @@
             }
         }
 
+        applyOff();
         applyFeatures();
         send(true);
 
@@ -6463,14 +6493,35 @@
 
         function updateVisibility(off) {
             if (typeof off !== 'boolean') return;
+            const changed = scriptOff !== off;
             scriptOff = off;
+            try {
+                const value = off ? '1' : '0';
+                if (localStorage.getItem(calendarOffKey) !== value) localStorage.setItem(calendarOffKey, value);
+            } catch (_) { /* В приватном режиме остаётся postMessage. */ }
             applyOff();
+            panel.hidden = off;
+            if (changed) {
+                if (off) clearCalendarDecorations();
+                else applyFeatures();
+            }
             ensureDailyPassButton();
         }
 
         const askVisibility = () => window.top.postMessage(encodeRequest({ type: VISIBILITY_QUERY }), MAIN_ORIGIN);
+        window.addEventListener('storage', event => {
+            if (event.key === calendarOffKey) updateVisibility(cachedOff());
+        });
+        // При повторном монтировании Chrome сбрасывает disabled, Bitrix меняет класс html.
+        new MutationObserver(() => {
+            if (scriptOff) applyOff();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        new MutationObserver(() => {
+            if (scriptOff) applyOff();
+        }).observe(document.head, { childList: true });
         askVisibility();
         window.addEventListener('pageshow', askVisibility);
+        window.addEventListener('focus', askVisibility);
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) askVisibility();
         });
