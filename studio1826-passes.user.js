@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.13.1 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.13.2 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.13.1
+// @version      1.13.2
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.13.1';
+  const VERSION = '1.13.2';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -2143,27 +2143,8 @@
     const bookings = () => bk || (bk = createBookingsPanel());
 
     const inject = () => {
-      const match = /^\/crm\/deal\/details\/(\d+)\//.exec(location.pathname);
-      if (match && window === window.top && !document.getElementById('s1826-parking-deal-open')) {
-        const open = document.createElement('button'); open.id = 's1826-parking-deal-open';
-        open.type = 'button'; open.textContent = '🚗 Сверить парковку';
-        open.style.cssText = 'position:fixed;right:24px;bottom:80px;z-index:999999;padding:10px 14px;border:1px solid #dfe3e8;border-radius:8px;background:#fff;color:#333;font:600 13px system-ui;cursor:pointer;box-shadow:0 5px 24px #0002;';
-        shield(open); document.body.append(open);
-        open.onclick = async () => {
-          if (open.disabled) return;
-          open.disabled = true;
-          try {
-            const current = /^\/crm\/deal\/details\/(\d+)\//.exec(location.pathname);
-            if (!current) throw new Error('Откройте карточку бронирования');
-            const deal = await bitrixRest('crm.deal.get', { id: current[1] });
-            const date = bxDateTime(deal.UF_CRM_DATETIME_START);
-            if (!date) throw new Error('В брони нет даты');
-            await requestParking({ detail: JSON.stringify({ comment: String(deal.COMMENTS || '').replace(/<[^>]*>/g, ' '), day: date.iso, dealId: current[1] }) });
-          } catch (e) { open.textContent = '🚗 ' + e.message; }
-          finally { open.disabled = false; }
-        };
-      }
-      if (!match) document.getElementById('s1826-parking-deal-open')?.remove();
+      // Старую плавающую кнопку удаляем: URL сделки сохраняется при переходах Bitrix.
+      document.getElementById('s1826-parking-deal-open')?.remove();
       for (const row of document.querySelectorAll(LINES_BUTTONS)) {
         if (row.querySelector('.s1826p-btn')) continue;
         const wrap = document.createElement('span');
