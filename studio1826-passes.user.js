@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.9.0 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.9.1 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.9.0
+// @version      1.9.1
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.9.0';
+  const VERSION = '1.9.1';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1483,20 +1483,37 @@
 
   let parkingBusy = false;
   async function requestParking(event) {
-    if (parkingBusy) return;
+    if (parkingBusy) {
+      const active = document.querySelector('[data-s1826-parking]');
+      if (active && !active.open) active.showModal();
+      return;
+    }
     let request;
     try { request = JSON.parse(event.detail); } catch (_) { return; }
     const numbers = parkingNumbers(request.comment);
     const dialog = document.createElement('dialog');
+    dialog.dataset.s1826Parking = 'true';
+    shield(dialog);
     dialog.style.cssText = 'width:560px;max-width:90vw;padding:20px;border:1px solid #ccc;border-radius:12px;';
     const output = document.createElement('textarea');
     output.style.cssText = 'width:100%;height:280px;box-sizing:border-box;';
     output.readOnly = true;
     const copy = document.createElement('button'); copy.textContent = 'Скопировать для чата'; copy.disabled = true;
-    copy.onclick = async () => { try { await navigator.clipboard.writeText(output.value); copy.textContent = 'Скопировано'; } catch (_) { output.focus(); output.select(); copy.textContent = 'Нажмите ⌘C / Ctrl+C'; } };
+    copy.onclick = async () => {
+      output.focus(); output.select();
+      try {
+        if (document.execCommand('copy')) { copy.textContent = 'Скопировано'; return; }
+      } catch (_) { /* пробуем Clipboard API */ }
+      try {
+        await navigator.clipboard.writeText(output.value);
+        copy.textContent = 'Скопировано';
+      } catch (_) {
+        output.focus(); output.select(); copy.textContent = 'Текст выделен — нажмите ⌘C / Ctrl+C';
+      }
+    };
     const close = document.createElement('button'); close.textContent = 'Закрыть'; close.onclick = () => dialog.close();
     dialog.append(output, copy, close); document.body.append(dialog); dialog.showModal();
-    dialog.addEventListener('close', () => dialog.remove());
+    dialog.addEventListener('close', () => { if (!parkingBusy) dialog.remove(); });
     if (!numbers.length) { output.value = 'В комментарии нет номеров машин. Укажите три цифры номера, например 123, либо полный госномер.'; return; }
     parkingBusy = true;
     let tab;
@@ -1526,11 +1543,22 @@
       }
       throw new Error('Авангард не ответил. Проверьте вход и включённый скрипт пропусков.');
     } catch (e) { output.value = e.message; }
-    finally { parkingBusy = false; if (tab && tab.close) tab.close(); }
+    finally { parkingBusy = false; if (!dialog.open) dialog.remove(); if (tab && tab.close) tab.close(); }
   }
 
   function bitrixMain() {
     window.addEventListener('s1826-parking-request', requestParking);
+    window.addEventListener('message', event => {
+      if (event.origin !== 'https://app.bitrix24.ru') return;
+      if (![...document.querySelectorAll('iframe')].some(frame => frame.contentWindow === event.source)) return;
+      if (typeof event.data !== 'string' || event.data.length > 20000) return;
+      let request;
+      try { request = JSON.parse(event.data); } catch (_) { return; }
+      if (!request || request.type !== 'STUDIO1826_PARKING_REQUEST' || typeof request.id !== 'string' ||
+          typeof request.comment !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(request.day)) return;
+      event.source.postMessage(JSON.stringify({ type: 'STUDIO1826_PARKING_ACK', id: request.id }), event.origin);
+      requestParking({ detail: JSON.stringify(request) });
+    });
     addStyle(PANEL_CSS + `
       .s1826p-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; margin-left: 6px; padding: 0 10px;
         border: 1px solid rgba(31,111,235,.35); border-radius: 12px; background: rgba(31,111,235,.08); color: #1f6feb;

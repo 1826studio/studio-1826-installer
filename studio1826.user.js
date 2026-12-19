@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.14.2 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.14.3 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.14.2
+// @version      5.14.3
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.14.2';
+    const VERSION = '5.14.3';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -2713,6 +2713,27 @@
      */
     const MAX_REQUEST_SIZE = 512 * 1024;
 
+    function requestBookingParking(comment, day) {
+        const id = 'parking-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+        const notice = document.createElement('div');
+        notice.style.cssText = 'position:fixed;z-index:2147483647;bottom:20px;left:20px;max-width:420px;padding:14px;background:white;color:#222;border:1px solid #ccc;border-radius:10px;font:14px system-ui;pointer-events:auto;';
+        notice.textContent = 'Открываю расчёт парковки…';
+        document.body.appendChild(notice);
+        const receive = event => {
+            if (event.origin !== MAIN_ORIGIN || event.source !== window.top) return;
+            const reply = decodeRequest(event.data, 'STUDIO1826_PARKING_ACK');
+            if (!reply || reply.id !== id) return;
+            clearTimeout(timer); window.removeEventListener('message', receive); notice.remove();
+        };
+        window.addEventListener('message', receive);
+        const timer = setTimeout(() => {
+            window.removeEventListener('message', receive);
+            notice.textContent = 'Нет ответа от скрипта «Пропуска». Обновите его до 1.9.1, включите в Tampermonkey и перезагрузите всю страницу Bitrix.';
+            notice.addEventListener('click', () => notice.remove(), { once: true });
+        }, 3000);
+        window.top.postMessage(encodeRequest({ type: 'STUDIO1826_PARKING_REQUEST', id, comment, day }), MAIN_ORIGIN);
+    }
+
     function encodeRequest(message) {
         return JSON.stringify(message);
     }
@@ -4912,9 +4933,11 @@
                         event.preventDefault(); event.stopPropagation();
                         const comment = parseCard(card).comment;
                         const day = calendarDayIso(readSelectedDate(document));
-                        window.dispatchEvent(new CustomEvent('s1826-parking-request', { detail: JSON.stringify({ comment, day }) }));
+                        requestBookingParking(comment, day);
                     };
-                    car.addEventListener('pointerdown', event => event.stopPropagation());
+                    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick']) {
+                        car.addEventListener(type, event => event.stopPropagation());
+                    }
                     car.addEventListener('click', calculate);
                     car.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') calculate(event); });
                     top.appendChild(car);
