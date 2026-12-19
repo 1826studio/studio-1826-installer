@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.13.0 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.13.1 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.13.0
+// @version      1.13.1
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.13.0';
+  const VERSION = '1.13.1';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1975,7 +1975,7 @@
     }
     let request;
     try { request = JSON.parse(event.detail); } catch (_) { return; }
-    const numbers = parkingNumbers(request.comment);
+    let numbers = parkingNumbers(request.comment);
     const dialog = document.createElement('dialog');
     dialog.id = 's1826-parking-board';
     dialog.dataset.s1826Parking = 'true';
@@ -2056,6 +2056,32 @@
     };
     if (!numbers.length) { status.textContent = 'В комментарии нет номеров машин. Укажите три цифры либо полный госномер.'; freshness.textContent = ''; return; }
     parkingBusy = true;
+    freshness.textContent = 'Данные ещё не запрашивались';
+    status.textContent = 'Проверьте список парковок перед расчётом. Можно исправить номера или убрать лишние.';
+    const confirmList = make('textarea', 'parking-copy-text');
+    confirmList.setAttribute('aria-label', 'Номера парковок для согласования');
+    const plates = [...String(request.comment || '').matchAll(new RegExp(PLATE_IN_TEXT.source, 'gi'))]
+      .map(m => parsePlate(m[0])).filter(Boolean);
+    confirmList.value = numbers.map(number => {
+      const plate = plates.find(p => p.number.replace(/\D/g, '') === number);
+      return plate ? `${plate.number} ${plate.region}` : number;
+    }).join('\n');
+    const confirm = make('button', 's-textbtn', 'Подтвердить и рассчитать'); confirm.type = 'button';
+    resultView.append(confirmList); footer.prepend(confirm);
+    const approved = await new Promise(resolve => {
+      dialog.addEventListener('close', () => resolve(false), { once: true });
+      confirm.onclick = () => {
+        const selected = parkingNumbers(confirmList.value);
+        if (!selected.length) { status.textContent = 'Укажите хотя бы один полный госномер или три цифры номера.'; return; }
+        numbers = selected;
+        request = { ...request, comment: confirmList.value };
+        resolve(true);
+      };
+    });
+    confirm.remove(); confirmList.remove();
+    if (!approved) { parkingBusy = false; skinObserver.disconnect(); dialog.remove(); return; }
+    status.textContent = 'Ищу согласованные парковки в Авангарде…';
+    freshness.textContent = 'Получаю данные из Авангарда…';
     let tab;
     try {
       const current = await store.get('job', null);
