@@ -35,13 +35,28 @@ const { webkit } = require('playwright');
     const page = await context.newPage();
     page.on('popup', p => popups.push(p));
     page.setDefaultTimeout(7500);
-    await page.goto('https://1826studio.bitrix24.ru/marketplace/app/129/');
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('s1826-parking-request', {
-      detail: JSON.stringify({ comment: 'А123ВС777', day: '2025-12-19' })
-    })));
-    assert.equal(popups.length, 0);
-    await page.getByText('Подтвердить и рассчитать').click();
+    const bitrix = 'https://1826studio.bitrix24.ru/marketplace/app/129/';
+    const startParking = async tab => {
+      await tab.evaluate(() => window.dispatchEvent(new CustomEvent('s1826-parking-request', {
+        detail: JSON.stringify({ comment: 'А123ВС777', day: '2025-12-19' })
+      })));
+      await tab.getByText('Подтвердить и рассчитать').click();
+    };
+    // Вкладка Битрикса исчезает, пока ожидает открытия «Посетителей».
+    const first = await context.newPage();
+    await first.goto(bitrix);
+    await startParking(first);
+    await first.getByText('Открыть Авангард').waitFor({ timeout: 5000 });
+    const abandoned = store.get('job').id;
+    await page.goto(bitrix);
+    await startParking(page);
+    await page.getByText('Дождитесь завершения задания в другой вкладке Битрикса.').waitFor();
+    assert.equal(store.get('job').id, abandoned, 'нельзя вытеснить живую вкладку');
+    await first.close();
+    await page.reload();
+    await startParking(page);
     await page.getByText('Открыть Авангард').waitFor();
+    assert.notEqual(store.get('job').id, abandoned, 'закрытая вкладка не блокирует расчёт');
     assert.equal(popups.length, 0);
     assert.equal(context.pages().length, 1);
     const worker = await context.newPage();
@@ -106,12 +121,12 @@ const { webkit } = require('playwright');
       detail: JSON.stringify({ comment: 'А123ВС777', day: '2025-12-19' })
     })));
     await page.getByText('Подтвердить и рассчитать').click();
-    await page.getByText('Авангард выполняет предыдущее задание', { exact: false }).waitFor();
+    await page.getByText(/Результат предыдущего задания пока неизвестен.*повторите через \d+ с/).waitFor();
     assert.equal(store.get('job').id, 'busy');
     assert.equal(popups.length, 0);
     assert.deepEqual(methods, Array(8).fill('GET'));
     assert.equal(await page.locator('.s1826-diagnostic').count(), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS WebKit: approval, no popups, late and existing tabs, 76 min = 300 RUB, GET only, compatible versions, diagnostic download');
+    console.log('PASS WebKit: active and closed Bitrix tabs, approval, no popups, late and existing tabs, 76 min = 300 RUB, GET only, compatible versions, diagnostic download');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.11 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.13 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.11
+// @version      1.16.13
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.11';
+  const VERSION = '1.16.13';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -2340,21 +2340,38 @@
     dialog.oncancel = active ? event => event.preventDefault() : null;
   }
 
-  async function reserveJob(job) {
-    const claim = async () => {
-      const current = await store.get('job', null);
-      if (current && !(await store.get(`result:${current.id}`, {})).done &&
-          Date.now() - Math.max(current.createdAt, await store.get(`active:${current.id}`, 0)) < 120000) {
-        throw Object.assign(new Error('Авангард выполняет предыдущее задание. Дождитесь завершения.'), { busy: true });
-      }
-      await store.set('job', job);
-      if ((await store.get('job', null))?.id !== job.id) throw Object.assign(new Error('Не удалось передать задание в Авангард.'), { issue: 'storage' });
-    };
-    if (!navigator.locks) return claim();
+  const JOB_BEAT_MS = 5000;
+  const readOnlyJob = job => (job.protocol === undefined || job.protocol === AV_PROTOCOL) &&
+    ((job.kind === 'parking' && job.action === undefined) || (job.kind === 'daily-passes' && job.action === 'check'));
+
+  function withDispatchLock(run) {
+    if (!navigator.locks) return run();
     return navigator.locks.request('s1826-dispatch', { ifAvailable: true }, lock => {
       if (!lock) throw Object.assign(new Error('Дождитесь завершения задания в другой вкладке Битрикса.'), { busy: true });
-      return claim();
+      return run();
     });
+  }
+
+  async function reserveJob(job) {
+    const current = await store.get('job', null);
+    if (current && !(await store.get(`result:${current.id}`, {})).done) {
+      const read = readOnlyJob(current);
+      // Мы уже получили s1826-dispatch. Если прежнее чтение держало его
+      // до конца, его вкладка ушла, даже когда finally не успел выполниться.
+      const beat = await store.get(`active:${current.id}`, null);
+      const released = read && (beat === 0 || (current.readLock === true && !!navigator.locks));
+      const timeout = read ? 3 * JOB_BEAT_MS : 120000;
+      const age = Math.max(0, Date.now() - Math.max(current.createdAt || 0, beat || 0));
+      if (!released && age < timeout) {
+        const seconds = Math.ceil((timeout - age) / 1000);
+        const message = read
+          ? `В Битриксе уже идёт расчёт или сверка. Если вы закрыли вкладку, повторите через ${seconds} с.`
+          : `Результат предыдущего задания пока неизвестен. Если вы закрыли вкладку, повторите через ${seconds} с. Перед повторным оформлением проверьте пропуска.`;
+        throw Object.assign(new Error(message), { busy: true });
+      }
+    }
+    await store.set('job', job);
+    if ((await store.get('job', null))?.id !== job.id) throw Object.assign(new Error('Не удалось передать задание в Авангард.'), { issue: 'storage' });
   }
 
   async function dispatchJob(payload, progress, dialog) {
@@ -2384,9 +2401,6 @@
     const trace = diagnostics.get(dialog);
     trace.phase = payload.verifyOnly ? 'verify' : 'connect';
     const job = { ...payload, protocol: AV_PROTOCOL, id: payload.kind + '-' + started.toString(36) + Math.random().toString(36).slice(2, 7), createdAt: started, target: 'existing' };
-    const key = `result:${job.id}`;
-    const lease = `active:${job.id}`;
-    const existingOnly = safari && job.kind === 'parking';
     const foreground = safari && (job.action === 'create' || job.verifyOnly);
     if (foreground) { job.target = 'new'; job.requireMarker = true; }
     const alive = foreground ? null : await store.get('av-alive', null);
@@ -2403,7 +2417,26 @@
     }
     progress(foreground ? 'Открываю Авангард…' : 'Подключаюсь к Авангарду…');
     trace.phase = 'reserve';
-    await reserveJob(job);
+    const run = () => waitForJob(job, progress, dialog, trace, fallback);
+    // У чтения владельцем служит вкладка Битрикса, даже если «Посетители»
+    // ещё не открыты. Для оформления оставляем прежнюю защиту после закрытия.
+    if (navigator.locks && readOnlyJob(job)) {
+      job.readLock = true;
+      return withDispatchLock(async () => {
+        await reserveJob(job);
+        return run();
+      });
+    }
+    await withDispatchLock(() => reserveJob(job));
+    return run();
+  }
+
+  async function waitForJob(job, progress, dialog, trace, fallback) {
+    const started = job.createdAt;
+    const key = `result:${job.id}`;
+    const lease = `active:${job.id}`;
+    const existingOnly = safari && job.kind === 'parking';
+    const foreground = job.target === 'new';
     trace.phase = 'waiting';
     const stop = job.action === 'create' ? document.createElement('button') : null;
     if (stop) {
@@ -2478,7 +2511,7 @@
             : 'Откройте «Посетители» в Авангарде и повторите попытку.'),
           { issue: lastStage ? 'response_timeout' : 'start_timeout' });
         }
-        if (now - beat >= 5000) { await store.set(lease, now); beat = now; }
+        if (now - beat >= JOB_BEAT_MS) { await store.set(lease, now); beat = now; }
         if (existingOnly && !opened && !lastStage && now - started > 2000) {
           opened = true;
           progress('Откройте «Посетители» в Авангарде. Расчёт продолжится сам.');
