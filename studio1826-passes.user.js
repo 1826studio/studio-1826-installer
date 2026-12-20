@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.14 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.15 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.14
+// @version      1.16.15
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.14';
+  const VERSION = '1.16.15';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -2491,6 +2491,35 @@
     return run();
   }
 
+  function showAvanguardHint(dialog, tab) {
+    const status = dialog.querySelector('.summary, [role="status"]');
+    if (!status || tab?.closed) return;
+    const hint = document.createElement('div');
+    hint.className = 's1826-av-hint';
+    hint.style.cssText = 'display:grid;gap:9px;margin:10px 0;padding:12px;border-radius:12px;background:#e9f2ff;color:#173b69;font:500 14px/1.4 system-ui';
+    const note = document.createElement('div');
+    note.setAttribute('role', 'note');
+    const manual = 'Выберите вкладку Авангарда «Посетители» вручную. Задание продолжится автоматически.';
+    note.textContent = manual;
+    hint.append(note);
+    if (typeof tab?.focus === 'function') {
+      note.textContent = 'Ответ задерживается. Перейдите в Авангард, чтобы вкладка снова стала активной.';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Перейти в Авангард';
+      button.style.cssText = 'padding:10px 14px;border:0;border-radius:9px;background:#1966db;color:white;font:600 14px/1.3 system-ui;cursor:pointer';
+      button.onclick = () => {
+        // Только существующее окно. Не открываем повторно URL задания.
+        if (tab.closed) { hint.remove(); return; }
+        try { tab.focus(); } catch { /* Safari может запретить переключение */ }
+        if (!document.hidden) note.textContent = 'Если вкладка не открылась, выберите «Посетители» в Авангарде вручную.';
+      };
+      hint.append(button);
+    }
+    status.after(hint);
+    return hint;
+  }
+
   async function waitForJob(job, progress, dialog, trace, fallback) {
     const started = job.createdAt;
     const key = `result:${job.id}`;
@@ -2510,7 +2539,7 @@
       if (dialog.tagName !== 'DIALOG') stop.className = 'main';
       if (dialog.tagName === 'DIALOG') footer.prepend(stop); else footer.before(stop);
     }
-    let manualLink;
+    let manualLink, avHint;
     let resumeGrace = false;
     let closedAt = 0, lastUpdate = 0, lastChange = started, lastStage = '', opened = false, tab, finished = false, beat = 0, warned = false;
     try {
@@ -2556,13 +2585,14 @@
         }
         const now = Date.now();
         if (result.stage && (result.stage !== lastStage || result.at > lastUpdate)) {
-          manualLink?.remove();
+          manualLink?.remove(); avHint?.remove();
           lastUpdate = result.at || 0;
           lastStage = result.stage; lastChange = now; warned = false; progress(lastStage, result);
         }
         if (!warned && (!existingOnly || lastStage) && now - lastChange > 6500) {
           warned = true;
-          progress('Жду ответ. Перейдите во вкладку Авангарда.', result);
+          progress('Жду ответ Авангарда…', result);
+          if (!manualLink?.isConnected) avHint = showAvanguardHint(dialog, tab);
         }
         // Safari может закрыть окно раньше, чем менеджер передаст последний ответ.
         if (foreground && tab?.closed && !closedAt) closedAt = now;
@@ -2616,7 +2646,7 @@
       }
       throw new Error('Время ожидания истекло. Проверьте список перед повтором.');
     } finally {
-      manualLink?.remove();
+      manualLink?.remove(); avHint?.remove();
       stop?.remove();
       await store.set(lease, 0);
       if (!finished) await store.set(key, { done: true, error: 'Сверка остановлена' });

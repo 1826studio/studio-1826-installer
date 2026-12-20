@@ -146,3 +146,33 @@ test('при пустой сверке отчёт различает причи�
     assert.doesNotMatch(report, /Тестовый|PRIVATE|daily-passes-/);
   }
 });
+
+test('подсказка переводит в ту же вкладку, не открывает дубль и исчезает после прогресса', async () => {
+  const w = setup(), panel = dialogMock(w);
+  let hint, focused = 0, opened = 0;
+  panel.querySelector = s => s.includes('footer') ? { prepend() {} } :
+    s.includes('status') ? { after(el) { hint = el; } } : null;
+  w.env.document.createElement = () => ({
+    style: {}, children: [], setAttribute() {}, append(el) { this.children.push(el); },
+    remove() { this.removed = true; }
+  });
+  w.env.openBackgroundTab = async () => {
+    opened++;
+    w.values.set('result:' + w.values.get('job').id, { stage: 'Чтение' });
+    return { focus() { focused++; } };
+  };
+  w.env.onSleep = () => {
+    if (!hint) return;
+    const key = 'result:' + w.values.get('job').id;
+    if (hint.removed) { w.values.set(key, { done: true, results: [] }); return; }
+    const button = hint.children[1];
+    assert.equal(button.textContent, 'Перейти в Авангард');
+    button.onclick();
+    w.values.set(key, { stage: 'Проверка', at: w.env.Date.now() });
+  };
+  const messages = [];
+  await w.api.dispatchJob(w.job, msg => messages.push(msg), panel);
+  assert.ok(messages.includes('Жду ответ Авангарда…'));
+  assert.ok(hint.removed);
+  assert.deepEqual([opened, focused], [1, 1]);
+});
