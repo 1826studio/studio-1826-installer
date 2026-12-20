@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.13 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.14 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.13
+// @version      1.16.14
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.13';
+  const VERSION = '1.16.14';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -650,6 +650,12 @@
       found = existingDayPass(guests, label, day);
       if (found) { results.push({ label, status: 'existing', id: found.id }); await progress(results); continue; }
       try {
+        // Пока Safari держал Битрикс в фоне, пропуск мог оформить другой оператор.
+        if (await service.resumed?.()) {
+          guests = await service.list(day);
+          found = existingDayPass(guests, label, day);
+          if (found) { results.push({ label, status: 'existing', id: found.id }); await progress(results); continue; }
+        }
         await progress(results, `Оформляю: ${label}`);
         if (await service.stopped?.()) return { results, stopped: true };
         const id = await service.create(label, day);
@@ -999,7 +1005,9 @@
       browser: safari ? 'Safari' : /Chrome\//.test(navigator.userAgent) ? 'Chromium' : 'Other',
       online: navigator.onLine, site: location.hostname === 'my.avanguard.pro' ? 'Avanguard' : 'Bitrix',
       version: VERSION, protocol: AV_PROTOCOL, peerVersion: trace?.peerVersion,
-      peerProtocol: trace?.peerProtocol, tab: trace?.tab, acknowledged: trace?.acknowledged
+      peerProtocol: trace?.peerProtocol, tab: trace?.tab, acknowledged: trace?.acknowledged,
+      recoveryReason: trace?.recoveryReason, beforeVerifyMs: trace?.beforeVerifyMs,
+      writeAttempted: trace?.writeAttempted, requested: trace?.requested, confirmed: trace?.confirmed
     }, null, 2);
     const box = document.createElement('div');
     box.className = 's1826-diagnostic';
@@ -1017,6 +1025,14 @@
       link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     };
+    if (trace?.recoveryReason) {
+      const link = document.createElement('a');
+      link.href = DEFAULT_GUESTS_URL;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Открыть «Посетителей»';
+      box.append(link);
+    }
     box.append(button, 'Отправьте файл Илье.');
     const anchor = panel.querySelector('.summary, [role="status"]');
     if (anchor) anchor.after(box);
@@ -1346,6 +1362,7 @@
   // Только эта вкладка Авангарда может обновить себя; Bitrix не перезагружаем.
   let avReloading = false;
   let avWriteAttempted = false;
+  const avIssue = reason => /сесси|вход/i.test(reason) ? 'login' : /кодом 5/.test(reason) ? 'server' : 'connection';
   async function recoverAvanguard(reason) {
     if (location.hostname !== 'my.avanguard.pro' || avReloading) return false;
     if (typeof document !== 'undefined' && document.querySelector('dialog[open], [role="dialog"], .s1826p.open, textarea:focus, input:focus, [contenteditable=true]:focus')) return false;
@@ -1363,7 +1380,8 @@
       const prev = await store.get(`result:${job.id}`, {});
       if (!prev.done) await store.set(`result:${job.id}`, { ...prev, done: avWriteAttempted,
         at: now, stage: 'Перезагружаю Авангард…',
-        ...(avWriteAttempted ? { verify: true, error: 'Авангард обновляется. Оформление остановлено: проверьте список перед повтором, результат последней записи может быть неизвестен.' } : {}) });
+        ...(avWriteAttempted ? { verify: true, writeAttempted: true, issue: avIssue(reason),
+          error: 'Авангард обновляется. Оформление остановлено: проверьте список перед повтором, результат последней записи может быть неизвестен.' } : {}) });
     }
     // Даём окну Bitrix прочитать статус до обновления страницы.
     setTimeout(() => location.reload(), 1200);
@@ -1376,7 +1394,7 @@
       throw Object.assign(new Error('Перезагружаю Авангард…'), { reloading: true });
     }
     throw Object.assign(new Error('Не удалось восстановить связь. Проверьте вход в Авангард.'), {
-      issue: /сесси|вход/i.test(message) ? 'login' : /кодом 5/.test(message) ? 'server' : 'connection'
+      issue: avIssue(message)
     });
   }
 
@@ -1394,6 +1412,7 @@
     try {
       res = await fetch(API_BASE + path, {
         method,
+        ...(method === 'GET' && path.startsWith('guests?') ? { cache: 'no-store' } : {}),
         headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(method === 'GET' ? 12000 : 20000),
@@ -1583,7 +1602,7 @@
       }
       const resumed = job && job.taken && readSession(JOB_KEY) === job.id && !prev.done;
       if (resumed && readSession('s1826-write-started') === job.id) {
-        await store.set(`result:${job.id}`, { ...prev, done: true, verify: true, error: 'Вкладка обновилась после отправки. Проверьте пропуска. Повторной отправки не было.' });
+        await store.set(`result:${job.id}`, { ...prev, done: true, verify: true, writeAttempted: true, error: 'Вкладка обновилась после отправки. Проверьте пропуска. Повторной отправки не было.' });
         if (job.target === 'new' && temporaryId === job.id) closeTemporary(temporaryId);
       } else if (job && !prev.done && Date.now() - job.createdAt < 120000 && ((!job.taken && job.target !== 'existing' && (job.id === temporaryId || fresh)) || resumed)) {
         const save = async result => {
@@ -2274,9 +2293,31 @@
   }
 
   let previewCache;
+  // Приостановленная вкладка Битрикса может пропустить несколько сигналов.
+  // Ждём только живое задание. Нулевой сигнал означает явное завершение.
+  async function freshPassLease(job) {
+    const active = await store.get('job', null);
+    const lease = await store.get(`active:${job.id}`, 0);
+    if (await store.get(`stop:${job.id}`, false) || active?.id !== job.id || !lease || !onGuestsPage()) {
+      throw new Error('Оформление остановлено. Откройте сверку заново.');
+    }
+    return Date.now() - lease <= 30000;
+  }
+
+  async function waitForPassLease(job, notify) {
+    if (await freshPassLease(job)) return false;
+    await notify('Жду связь с Битриксом. Вернитесь во вкладку Битрикса…');
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      await sleep(500);
+      if (await freshPassLease(job)) return true;
+    }
+    throw new Error('Нет связи с Битриксом. Откройте сверку заново.');
+  }
+
   async function runDayPassJob(job, save, localStop = null) {
     let firstRead = true, latest = null;
-    const loading = stage => save({ done: false, stage, at: Date.now() });
+    const loading = stage => save({ ...latest, done: false, stage, at: Date.now() });
     const list = async day => {
       const start = Date.parse(`${day}T00:00:00+03:00`);
       const key = accountId() + '/' + day;
@@ -2304,9 +2345,7 @@
         if (localStop() || !onGuestsPage()) throw new Error('Оформление остановлено');
         return (await api('guests', { method: 'POST', body }))?.result;
       }
-      const active = await store.get('job', null);
-      const lease = await store.get(`active:${job.id}`, 0);
-      if (await store.get(`stop:${job.id}`, false) || active?.id !== job.id || !lease || Date.now() - lease > 30000 || !onGuestsPage()) {
+      if (!await freshPassLease(job)) {
         throw new Error('Оформление остановлено. Откройте сверку заново.');
       }
       const result = await api('guests', { method: 'POST', body });
@@ -2314,8 +2353,22 @@
     };
     if (!Array.isArray(job.labels) || job.labels.length > 500) throw new Error('Некорректный список пропусков');
     if (!onGuestsPage()) throw new Error('Откройте посетителей нужного аккаунта Авангарда');
-    const run = () => reconcileDayPasses({ labels: job.labels, day: job.from, create: job.action === 'create' }, { list, create, wait: sleep, stopped: localStop || (() => store.get(`stop:${job.id}`, false)) },
+    const resumed = !localStop && safari && job.target === 'new' ? () => waitForPassLease(job, loading) : undefined;
+    const run = () => reconcileDayPasses({ labels: job.labels, day: job.from, create: job.action === 'create' }, { list, create, resumed, wait: sleep, stopped: localStop || (() => store.get(`stop:${job.id}`, false)) },
       (results, current = '') => job.action !== 'create' && results.length % 25 ? undefined : save(latest = { done: false, results, at: Date.now(), stage: `${current || 'Проверка завершена'}. Готово ${results.length} из ${job.labels.length}; оформлено ${results.filter(r => r.status === 'created').length}` }));
+    if (job.verifyOnly) {
+      if (job.action !== 'check') throw new Error('Повторная сверка доступна только для чтения');
+      // После потери ответа запись может появиться в списке с задержкой.
+      // Повторяем только GET в этой же вкладке, без новых окон и POST.
+      let scan = await run();
+      for (const delay of [800, 1600]) {
+        if (!scan.results.some(row => row.status === 'missing')) break;
+        await loading('Жду обновления списка посетителей…');
+        await sleep(delay);
+        scan = await run();
+      }
+      return scan;
+    }
     if (job.action !== 'create' || !navigator.locks) return run();
     await loading('Проверяю, свободно ли оформление на эту дату…');
     return navigator.locks.request(`s1826-passes-${accountId()}-${job.from}`, { ifAvailable: true }, lock => {
@@ -2375,10 +2428,16 @@
   }
 
   async function dispatchJob(payload, progress, dialog) {
-    beginDiagnostic(dialog, payload.kind === 'parking' ? 'parking' : payload.action === 'create' ? 'create' : 'check');
+    const trace = beginDiagnostic(dialog, payload.kind === 'parking' ? 'parking' : payload.action === 'create' ? 'create' : 'check');
     try { return await dispatchOnce(payload, progress, dialog); }
     catch (error) {
       if (!error.verify) throw error;
+      // Повторная сверка меняет phase и acknowledged. Причину исходного сбоя
+      // сохраняем отдельно, без текста ошибки, имён, номеров и ID задания.
+      trace.recoveryReason = error.recoveryReason;
+      trace.beforeVerifyMs = Date.now() - trace.started;
+      trace.writeAttempted = error.writeAttempted ?? null;
+      trace.requested = payload.labels.length;
       progress('Связь прервалась. Только сверяю список, повторной отправки не будет…');
       let scan;
       try {
@@ -2392,6 +2451,7 @@
         if (row.status !== 'existing') return { ...row, status: 'error', error: 'пока не подтверждён, проверьте в Авангарде' };
         return created.has(row.label) ? { ...row, status: 'created' } : row;
       });
+      trace.confirmed = results.filter(r => r.status !== 'error').length;
       return { results, verified: true };
     }
   }
@@ -2451,6 +2511,7 @@
       if (dialog.tagName === 'DIALOG') footer.prepend(stop); else footer.before(stop);
     }
     let manualLink;
+    let resumeGrace = false;
     let closedAt = 0, lastUpdate = 0, lastChange = started, lastStage = '', opened = false, tab, finished = false, beat = 0, warned = false;
     try {
       if (foreground) {
@@ -2484,7 +2545,11 @@
             error.busy = result.busy === true;
             error.input = result.error === 'Эта дата ещё не наступила';
             error.issue = ['login', 'server', 'connection'].includes(result.issue) ? result.issue : 'worker_failed';
-            if (job.action === 'create' && (result.verify || ((disconnected || result.issue === 'login') && result.writeAttempted))) error.verify = Array.isArray(result.results) ? result.results : [];
+            if (job.action === 'create' && (result.verify || ((disconnected || result.issue === 'login') && result.writeAttempted))) {
+              error.verify = Array.isArray(result.results) ? result.results : [];
+              error.recoveryReason = error.issue === 'worker_failed' ? 'reload' : error.issue;
+              error.writeAttempted = result.writeAttempted === true ? true : null;
+            }
             throw error;
           }
           return result;
@@ -2501,10 +2566,22 @@
         }
         // Safari может закрыть окно раньше, чем менеджер передаст последний ответ.
         if (foreground && tab?.closed && !closedAt) closedAt = now;
+        // Если таймеры самого Битрикса были заморожены, не останавливаем
+        // активную вкладку сразу при пробуждении. Сначала возобновляем сигнал.
+        if (safari && foreground && job.action === 'create' && !closedAt && !resumeGrace &&
+            lastStage && now - lastChange > 30000 && now - beat > 2 * JOB_BEAT_MS) {
+          resumeGrace = true;
+          lastChange = now - 20000; // даём ещё 10 с на ответ, только один раз
+          progress('Возобновляю связь с Авангардом…', result);
+        }
         if ((closedAt && now - closedAt > 1500) || now - lastChange > (lastStage ? 30000 : 20000)) {
           if (job.action === 'create' && (lastStage || (await store.get('job', null))?.taken)) {
             await store.set(`stop:${job.id}`, true);
-            throw Object.assign(new Error('Авангард перестал отвечать'), { verify: Array.isArray(result.results) ? result.results : [] });
+            throw Object.assign(new Error('Авангард перестал отвечать'), {
+              verify: Array.isArray(result.results) ? result.results : [],
+              recoveryReason: closedAt ? 'tab_closed' : 'response_timeout',
+              writeAttempted: Array.isArray(result.results) && result.results.some(r => r.status === 'created') ? true : null
+            });
           }
           throw Object.assign(new Error(lastStage
             ? 'Связь прервалась. Проверьте вход в Авангард.'
@@ -2553,6 +2630,11 @@
     const word = n % 100 >= 11 && n % 100 <= 14 ? 'пропусков'
       : last === 1 ? 'пропуск' : last >= 2 && last <= 4 ? 'пропуска' : 'пропусков';
     return n + ' ' + word;
+  }
+
+  function verificationWarning(confirmed, day) {
+    return (confirmed ? 'Часть пропусков не подтверждена.' : 'Ни один пропуск из списка не подтверждён.') +
+      ' Повторно не отправляли. Проверьте «Посетителей» за ' + humanDate(day) + ' перед повтором.';
   }
 
   let dailyPassBusy = false;
@@ -2688,7 +2770,7 @@
           const pending = labels.length - out.results.length;
           const summary = [
             out.stopped && 'Остановлено по вашему запросу',
-            out.verified ? 'Повторная сверка без отправки' : added && 'Оформлено: ' + added,
+            out.verified ? (failed.length ? verificationWarning(added + skipped, request.day) : 'Повторная сверка без отправки') : added && 'Оформлено: ' + added,
             out.verified ? 'Подтверждено: ' + (added + skipped) : skipped && 'Уже были: ' + skipped,
             failed.length && 'Без подтверждения: ' + failed.length,
             pending && 'Не обработано: ' + pending,
@@ -3796,12 +3878,13 @@
     const unresolved = names.length - ready.length;
     const warning = Boolean(problem || failed);
     const summary = [
-      problem || (failed ? 'Перед повтором проверьте пропуска в Авангарде.' :
+      problem || (failed && verified ? verificationWarning(ready.length, date) :
+        failed ? 'Перед повтором проверьте пропуска в Авангарде.' :
         stopped ? 'Остановлено по вашему запросу.' : verified ? 'Авангард подтвердил оформление. Повторно не отправляли.' : ''),
       !verified && ready.length > existing && 'Оформлено: ' + (ready.length - existing),
       !verified && existing && 'Уже были: ' + existing,
       verified && unresolved && ready.length && 'Найдено: ' + ready.length,
-      unresolved && ready.length && 'Осталось проверить: ' + unresolved
+      unresolved && (ready.length || verified) && 'Осталось проверить: ' + unresolved
     ].filter(Boolean).join('\n');
     ui.summary.classList.toggle('warning', warning);
     ui.summary.textContent = [summary, commentResult].filter(Boolean).join('\n');
