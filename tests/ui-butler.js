@@ -53,6 +53,20 @@ async function run() {
   check.click();
   assert.equal(requests.length, 3);
   assert.equal(doc.querySelector('select').hidden, false);
+  check.click();
+  title.textContent = 'Дворецкий - Открытая линия';
+  ui.from.value = '2027-01-04';
+  ui.openRequest({ day:ui.from.value, name:'Анна', number:'test', phone:'0000000001', hall:'Зал 70' });
+  requests[3].resolve([{...deal, CONTACT_ID:'123'}]);
+  await tick();
+  assert.equal(requests[4].method, 'crm.contact.get');
+  requests[4].resolve({ID:'123', NAME:'Анна', PHONE:[{VALUE:'+70000000001'}]});
+  await tick();
+  assert.equal(ui.commentId(), '12');
+  assert.match(doc.querySelector('.pre-comment').textContent, /Совпали зал, телефон и имя/);
+  change('2027-01-05');
+  assert.ok(ui.needsTarget());
+  assert.equal(requests.length, 6);
   console.log('OK');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
