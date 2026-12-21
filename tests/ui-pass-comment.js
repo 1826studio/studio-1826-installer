@@ -74,8 +74,8 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     await ui.getByText('Да, оформить').click();
     await ui.getByText(/уже оформлен, пропускаю/).waitFor();
     const select = ui.getByLabel('Бронирование для комментария');
-    await select.selectOption('42');
-    assert.equal(await select.locator('option').count(), 3);
+    await select.getByRole('button', { name:/Аренда №42/ }).click();
+    assert.equal(await select.locator('button').count(), 2);
     assert.deepEqual(posts.map(p => p.name), ['Петров Петр']);
     assert.equal(opened.length, 0);
     const add = ui.getByText('Добавить имена к комментарию');
@@ -102,7 +102,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     await ui.locator('textarea').fill('Соколова Анна\nПетров Петр');
     await check.check();
     assert.ok(await ui.locator('.start').isDisabled());
-    await target.selectOption('42');
+    await target.getByRole('button', { name:/Аренда №42/ }).click();
     await ui.locator('.from').fill('2027-01-04');
     await ui.locator('.start').click();
     await ui.locator('.summary').getByText(/дата не совпадает/).waitFor();
@@ -122,7 +122,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     assert.equal(await check.isChecked(), false);
     await ui.locator('textarea').fill('Соколова Анна\nПетров Петр\nОрлова Мария');
     await check.check();
-    await target.selectOption('42');
+    await target.getByRole('button', { name:/Аренда №42/ }).click();
     await ui.locator('.start').click();
     await approve.click();
     await ui.locator('.summary').getByText(/Прежний текст сохранён/).waitFor();
@@ -135,7 +135,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     failures = 2;
     await ui.locator('textarea').fill('Новый Гость');
     await check.check();
-    await target.selectOption('42');
+    await target.getByRole('button', { name:/Аренда №42/ }).click();
     await ui.locator('.start').click();
     await approve.click();
     await ui.locator('.summary.warning').waitFor();

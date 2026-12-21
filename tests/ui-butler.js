@@ -5,12 +5,12 @@ const script = require('node:fs').readFileSync(require.resolve('../studio1826-pa
 const lib = require('../studio1826-passes.user.js');
 const { window } = new JSDOM(`<div class="bx-im-content-chat__container">
   <div class="bx-im-chat-header__info"><span class="bx-im-elements-editable-chat-title__wrap">Дворецкий - Открытая линия</span></div>
-  <button></button></div><main><input type="date" value="2027-01-03"><summary></summary><ol></ol></main>`);
+  <button></button></div><main><input type="date" value="2027-01-03"><summary></summary><ol></ol></main>`, {url:'https://example.test/'});
 const doc = window.document;
 const title = doc.querySelector('span');
 title.getClientRects = () => [{}];
 const requests = [];
-const deps = { ...lib, document: doc, Option: window.Option, dialogKey: () => '', textOf: el => el.textContent,
+const deps = { ...lib, location:window.location, document: doc, Option: window.Option, dialogKey: () => '', textOf: el => el.textContent,
   DEAL_SELECT: [], dealCache: new Map(), bitrixRest: (method, params) => new Promise(resolve => requests.push({ method, params, resolve })) };
 const install = Function(...Object.keys(deps), script.slice(script.indexOf('  function rentalIds('),
   script.indexOf('  async function manualPasses(')) + '\nreturn installCommentAction;')(...Object.values(deps));
@@ -52,7 +52,7 @@ async function run() {
   title.textContent = 'Клиент';
   check.click();
   assert.equal(requests.length, 3);
-  assert.equal(doc.querySelector('select').hidden, false);
+  assert.equal(doc.querySelector('[aria-label="Бронь до оформления"]').hidden, false);
   check.click();
   title.textContent = 'Дворецкий - Открытая линия';
   ui.from.value = '2027-01-04';
@@ -67,6 +67,21 @@ async function run() {
   change('2027-01-05');
   assert.ok(ui.needsTarget());
   assert.equal(requests.length, 6);
+  check.click();
+  title.textContent = 'Клиент';
+  ui.anchor.getClientRects = () => [{}];
+  doc.body.insertAdjacentHTML('beforeend', '<a href="/crm/deal/details/42/">Аренда №42</a>');
+  doc.querySelector('a').getClientRects = () => [{}];
+  check.click();
+  const pre = doc.querySelector('[aria-label="Бронь до оформления"] button');
+  pre.click();
+  assert.equal(ui.commentId(), '42');
+  assert.equal(pre.getAttribute('aria-pressed'), 'true');
+  ui.setBatch({ key:'', anchor:ui.anchor, labels:['Тест'], day:'2027-01-05' });
+  const post = doc.querySelector('[aria-label="Бронирование для комментария"] button');
+  post.click();
+  assert.equal(post.getAttribute('aria-pressed'), 'true');
+  assert.equal(post.parentElement.nextElementSibling.disabled, false);
   console.log('OK');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

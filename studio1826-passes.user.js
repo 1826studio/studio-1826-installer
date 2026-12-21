@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.19 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.20 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.19
+// @version      1.16.20
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.19';
+  const VERSION = '1.16.20';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -909,6 +909,154 @@
     return { matches, message, selected: unique ? matches[0].id : '' };
   }
 
+  function equipmentKey(name) {
+    return String(name || '').toLowerCase().replace(/ё/g, 'е').replace(/[х×]/g, 'x')
+      .replace(/\s*\([пс]\.?\)\s*$/i, '').replace(/[^\p{L}\d]+/gu, '');
+  }
+
+  function equipmentRequest(text) {
+    const lines = text.replace(/[\u200b-\u200f\ufeff]/g, '').split(/\r?\n/).map(x => x.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    if (!/^Заявка на оборудование №\s*1826-\d{4}-\d+/i.test(lines[0])) return null;
+    const hall = /^(Павелецкая|Серпуховская) · Зал (\d+) м[²2]$/i.exec(lines[1]);
+    const date = /^(\d\d)\.(\d\d)\.(\d{4}) · (\d\d?:\d\d)\s*[–—-]\s*(\d\d?:\d\d)$/.exec(lines[2]);
+    if (!hall || !date) return null;
+    const day = date[3] + '-' + date[2] + '-' + date[1];
+    const stamp = time => Date.parse(day + 'T' + time.padStart(5, '0') + ':00+03:00');
+    const start = stamp(date[4]), end = stamp(date[5]);
+    if (!(end > start) || new Date(start + 10800000).toISOString().slice(0, 10) !== day) return null;
+    const ids = new Set(), items = new Map();
+    let phone = '';
+    for (const line of lines.slice(3)) {
+      const ref = /^Номер брони для сверки:\s*№?\s*(\d+)/i.exec(line) ||
+        /^Сделка в Битриксе:\s*https:\/\/1826studio\.bitrix24\.ru\/crm\/deal\/details\/(\d+)\/?$/i.exec(line);
+      if (ref) ids.add(ref[1]);
+      if (/^Телефон:/i.test(line)) phone = contactPhone(line);
+      if (!/^[•-]/.test(line)) continue;
+      const item = /^[•-]\s*(.*?)\s+[×xх]\s*(\d+)(?:\s*·.*)?$/i.exec(line);
+      if (!item || !Number(item[2])) return null;
+      const key = equipmentKey(item[1]);
+      if (!key) return null;
+      items.set(key, { name:item[1], key, qty:(items.get(key)?.qty || 0) + Number(item[2]) });
+    }
+    if (!items.size) return null;
+    return { day, start, end, branch:/^П/i.test(hall[1]) ? '111' : '113', hall:'Зал ' + hall[2],
+      phone, ids:[...ids], items:[...items.values()] };
+  }
+
+  // Полуоткрытые интервалы: выдача в 19:00 не пересекается с возвратом в 19:00.
+  function equipmentUsage(request, bookings) {
+    return request.items.map(item => {
+      const uses = [];
+      for (const b of bookings) {
+        if (b.hall === request.hall || b.start >= request.end || b.end <= request.start) continue;
+        const qty = b.products.reduce((n, p) => {
+          if (equipmentKey(p.PRODUCT_NAME) !== item.key) return n;
+          const count = Number(p.QUANTITY);
+          if (!Number.isFinite(count) || count < 0) throw new Error('Проверьте количество в брони №' + b.id);
+          return n + count;
+        }, 0);
+        if (qty) uses.push({ hall:b.hall, start:Math.max(request.start, b.start), end:Math.min(request.end, b.end), qty });
+      }
+      const peak = list => Math.max(0, ...list.map(u => list.reduce((n, v) =>
+        n + (v.start <= u.start && v.end > u.start ? v.qty : 0), 0)));
+      const halls = [...new Set(uses.map(u => u.hall))].map(hall => hall + ' × ' + peak(uses.filter(u => u.hall === hall)));
+      return { ...item, peak:peak(uses), halls };
+    });
+  }
+
+  async function checkEquipment(request, rest, current) {
+    const filter = { UF_CRM_1726582733243: request.branch,
+      '<UF_CRM_DATETIME_START':new Date(request.end).toISOString(),
+      '>UF_CRM_DATETIME_END':new Date(request.start).toISOString() };
+    const bookings = new Map();
+    let partial = false;
+    for (let start = 0; start < 1000; start += 50) {
+      if (!current()) return null;
+      const page = await rest('crm.deal.list', { filter, order:{ ID:'ASC' }, start,
+        select:['ID','STAGE_ID','STAGE_SEMANTIC_ID','CONTACT_ID','UF_CRM_1726582733243','UF_CRM_DATETIME_START','UF_CRM_DATETIME_END','UF_CRM_PRODUCTCONTROL'] });
+      if (!Array.isArray(page)) throw new Error('Не удалось получить брони.');
+      for (const d of page) {
+        if (d.STAGE_SEMANTIC_ID === 'F' || /^(?:C\d+:)?(LOSE|APOLOGY)$/.test(d.STAGE_ID)) continue;
+        if (String(d.UF_CRM_1726582733243) !== request.branch) continue;
+        const from = Date.parse(d.UF_CRM_DATETIME_START), to = Date.parse(d.UF_CRM_DATETIME_END);
+        if (!(to > from) || !/^\d+$/.test(d.ID)) { partial = true; continue; }
+        if (from >= request.end || to <= request.start) continue;
+        const id = String(d.ID);
+        bookings.set(id, { id, start:from, end:to, contact:String(d.CONTACT_ID || ''), products:[], fallback:hallFromProducts(d.UF_CRM_PRODUCTCONTROL) });
+      }
+      if (page.length < 50) break;
+      if (start === 950) throw new Error('Слишком много броней. Проверьте расписание вручную.');
+    }
+    const rows = [...bookings.values()];
+    for (const row of rows) {
+      if (!current()) return null;
+      try {
+        const products = await rest('crm.deal.productrows.get', { id:row.id });
+        if (!Array.isArray(products) || !products.length) throw new Error();
+        row.products = products;
+      } catch { partial = true; }
+      const halls = new Set(row.products.map(p => /^Зал\s*(\d+)\b/i.exec(String(p.PRODUCT_NAME || '').trim())?.[1]).filter(Boolean));
+      if (!halls.size) {
+        const fallback = /^Зал\s*(\d+)\b/i.exec(row.fallback);
+        if (fallback) halls.add(fallback[1]);
+      }
+      if (halls.size === 1) row.hall = 'Зал ' + [...halls][0];
+      else if (!halls.size && row.products.some(p => /^Грим[её]р/i.test(p.PRODUCT_NAME))) row.hall = 'Гримёрная';
+      else { row.hall = 'Бронь №' + row.id; partial = true; }
+    }
+    const candidates = rows.filter(b => b.hall === request.hall && b.start <= request.start && b.end >= request.end);
+    let match = null;
+    if (request.ids.length === 1) match = candidates.find(b => b.id === request.ids[0]);
+    else if (!request.ids.length && request.phone && !partial) {
+      const matching = [];
+      let complete = true;
+      for (const b of candidates) {
+        if (!current()) return null;
+        if (!/^[1-9]\d*$/.test(b.contact)) { complete = false; continue; }
+        try {
+          const person = await rest('crm.contact.get', { id:b.contact });
+          const phones = person.PHONE.map(p => contactPhone(p.VALUE)).filter(Boolean);
+          if (String(person.ID) !== b.contact || !phones.length) complete = false;
+          else if (phones.includes(request.phone)) matching.push(b);
+        } catch { complete = false; }
+      }
+      if (complete && matching.length === 1) match = matching[0];
+    }
+    return { id:match?.id, partial, items:equipmentUsage(request, rows) };
+  }
+
+  function equipmentActions(el, raw, request) {
+    const box = shield(document.createElement('div'));
+    box.className = 's1826p-equipment';
+    box.innerHTML = '<button type="button">Свободно ли оборудование?</button> <button type="button" disabled>Открыть бронирование</button><div role="status" hidden></div>';
+    const [check, open, result] = box.children;
+    const current = () => box.isConnected && el.innerHTML === raw && butlerChat(el);
+    check.onclick = async () => {
+      if (!current() || check.disabled) return;
+      check.disabled = open.disabled = true;
+      open.onclick = null;
+      result.hidden = false;
+      result.textContent = 'Проверяю брони и товары других залов…';
+      try {
+        const report = await checkEquipment(request, bitrixRest, current);
+        if (!report || !current()) return;
+        const lines = [report.id ? 'Бронь №' + report.id : 'Бронь не найдена'];
+        if (report.partial) lines.push('⚠ Неполные данные. Проверьте расписание вручную.');
+        lines.push('Другие залы · максимум одновременно');
+        for (const item of report.items) {
+          lines.push(item.name + ' × ' + item.qty + ' — занято ' + item.peak + (item.halls.length ? '\n' + item.halls.join(' · ') : ''));
+        }
+        result.textContent = lines.join('\n');
+        if (report.id) {
+          open.disabled = false;
+          open.onclick = () => { if (current()) window.open('/crm/deal/details/' + report.id + '/', '_blank', 'noopener'); };
+        }
+      } catch (error) { result.textContent = 'Проверка не завершена. ' + error.message; }
+      finally { check.disabled = false; }
+    };
+    return box;
+  }
+
   const LINE_TEXT = '.bx-im-message-default-content__text-container, .bx-im-message-default-content__text, .bx-im-message-text__container, .bx-im-message-base__text, .bx-im-message-content__text, .bx-im-message-default-content__container, .bx-im-message-base__body .bx-im-message-text, .bx-im-message-base__body .bx-im-message-base__content';
   const COPY_CLASS = 's1826p-message-copy';
   const lineCache = new WeakMap();
@@ -993,6 +1141,7 @@
         if (!cached || cached.raw !== raw) {
           cached?.button?.remove();
           cached?.pass?.remove();
+          cached?.actions?.remove();
           const body = lineBody(el);
           const request = butlerRequest(body);
           const value = request?.text || messagePassText(body);
@@ -1003,7 +1152,14 @@
             button.title = 'Скопировать данные для пропуска\n' + value;
             button.onclick = event => { event.preventDefault(); copyLine(el, button); };
           }
-          cached = { raw, button, request }; lineCache.set(el, cached);
+          cached = { raw, button, request, equipment:equipmentRequest(body) }; lineCache.set(el, cached);
+        }
+        if (cached.equipment && butlerChat(el)) {
+          cached.actions ||= equipmentActions(el, raw, cached.equipment);
+          keep.add(cached.actions);
+          if (el.nextElementSibling !== cached.actions) el.after(cached.actions);
+          cached.button?.remove();
+          continue;
         }
         if (cached.request && butlerChat(el)) {
           if (!cached.pass) {
@@ -1031,11 +1187,11 @@
         }
       }
     }
-    for (const button of document.querySelectorAll('.' + COPY_CLASS + ', .s1826p-request')) if (!keep.has(button)) button.remove();
+    for (const button of document.querySelectorAll('.' + COPY_CLASS + ', .s1826p-request, .s1826p-equipment')) if (!keep.has(button)) button.remove();
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { butlerRequest, matchButler, messagePassText, commentPlan, appendComment, confirmedCars, passCarDigits, buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
+    module.exports = { equipmentRequest, equipmentUsage, checkEquipment, butlerRequest, matchButler, messagePassText, commentPlan, appendComment, confirmedCars, passCarDigits, buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
       apiPeriod, parseApiTime, dayBounds, guestCoversDay, matchingPasses, eventKind, parkedTime, formatDuration, guestsForRow, pageWorldCode, pickDoneMessage, donePool, placeDoneMessage, hallFromProducts, bxDateTime, dealSummary, dealLine, sortDeals, VERSION };
     return;
   }
@@ -3331,6 +3487,10 @@
       .messageservice-message-editor__footer:has(.s1826p-remind) { gap:8px; flex-wrap:wrap }
       .messageservice-message-editor__footer__buttons:has(.s1826p-remind) { flex-wrap:wrap }
       .s1826p-btn.s1826p-remind { height:30px; border-radius:8px; margin:0 }
+      .s1826p-equipment { margin-top:6px; white-space:normal; }
+      .s1826p-equipment button { margin:2px 0; padding:5px 9px; font:500 12px system-ui; background:#eef4ff; color:#155bd1; border-radius:12px; border:1px solid #bcd3ff; cursor:pointer; }
+      .s1826p-equipment button:disabled { background:#f3f4f6; color:#777; border-color:#ddd; cursor:default; }
+      .s1826p-equipment [role=status] { padding:8px; margin-top:5px; background:#f5f8fc; border-radius:9px; color:#25395a; font:13px/1.5 system-ui; white-space:pre-line; }
       .s1826p-request { display:inline-block; padding:4px 10px; border:1px solid #bcd3ff; border-radius:12px;
         background:#eef4ff; color:#155bd1; cursor:pointer; font:500 12px system-ui; margin:4px 0; }
       .s1826p-request:hover { background:#dceaff; }
@@ -3834,10 +3994,21 @@
     if (select.dataset.ids === signature) return false;
     select.dataset.ids = signature;
     const old = select.value;
-    select.replaceChildren(new Option('Выберите бронь из диалога…', ''));
+    select.replaceChildren();
     for (const id of ids) {
       const summary = dealCache.get(id)?.summary;
-      select.add(new Option('Аренда №' + id + (summary ? ' · ' + dealLine(summary) : ''), id));
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.textContent = 'Аренда №' + id + (summary ? ' · ' + dealLine(summary) : '');
+      card.setAttribute('aria-pressed', String(id === old));
+      card.onclick = () => {
+        if (select.inert || !select.contains(card)) return;
+        select.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed', 'false');
+        card.setAttribute('aria-pressed', 'true');
+        select.value = id;
+        select.onchange?.();
+      };
+      select.append(card);
     }
     select.value = ids.includes(old) ? old : '';
     return true;
@@ -3884,9 +4055,9 @@
     const before = document.createElement('section');
     before.className = 'append-pass pre-comment';
     before.innerHTML = '<label><input type="checkbox"> Добавить в комментарий к брони</label>' +
-      '<select hidden aria-label="Бронь до оформления"></select><div hidden class="hint"></div>';
+      '<div hidden class="pass-agenda" role="group" aria-label="Бронь до оформления"></div><div hidden class="hint"></div>';
     const enabled = before.querySelector('input');
-    const target = before.querySelector('select');
+    const target = before.querySelector('.pass-agenda');
     const hint = before.querySelector('.hint');
     ui.summary.before(before);
     const agenda = document.createElement('div');
@@ -3973,7 +4144,7 @@
       }
     }
     ui.needsTarget = () => enabled.checked && !ui.commentId();
-    ui.lockTarget = running => { enabled.disabled = target.disabled = running;
+    ui.lockTarget = running => { enabled.disabled = target.inert = running;
       agenda.inert = running; };
     ui.resetTarget = () => {
       enabled.checked = false;
@@ -4012,7 +4183,7 @@
       !butlerChat(ui.anchor) && rentalIds(ui.anchor).includes(id);
     const box = document.createElement('section');
     box.className = 'append-pass'; box.hidden = true;
-    box.innerHTML = '<select aria-label="Бронирование для комментария"></select><button type="button" class="main">Добавить имена к комментарию</button><div class="hint" role="status"></div>';
+    box.innerHTML = '<div class="pass-agenda" role="group" aria-label="Бронирование для комментария"></div><button type="button" class="main">Добавить имена к комментарию</button><div class="hint" role="status"></div>';
     const [select, button, note] = box.children;
     ui.status.after(box);
     let batch;
@@ -4035,7 +4206,7 @@
       if (ui.running || !id || !valid(item, id)) { note.textContent = 'Проверьте выбранный диалог и бронь.'; return; }
       beginDiagnostic(box, 'comment');
       ui.setRunning(true, 'Работаю с комментарием…');
-      select.disabled = button.disabled = true;
+      select.inert = button.disabled = true;
       const wait = showWait(note, 'Читаю комментарий брони №' + id + '…');
       try {
         const deal = await bitrixRest('crm.deal.get', { id });
@@ -4054,7 +4225,7 @@
         note.textContent = error.message;
         if (error.issue) offerDiagnostic(box, error.issue);
       }
-      finally { wait.stop(); select.disabled = false; ui.setRunning(false); button.disabled = !valid(item, id); }
+      finally { wait.stop(); select.inert = false; ui.setRunning(false); button.disabled = !valid(item, id); }
     };
   }
 
