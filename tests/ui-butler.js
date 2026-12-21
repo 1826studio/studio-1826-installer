@@ -25,13 +25,17 @@ async function run() {
   assert.equal(requests[0].params.filter['>=UF_CRM_DATETIME_START'], '2027-01-02T21:00:00.000Z');
   const change = day => { ui.from.value = day; ui.from.dispatchEvent(new window.Event('change')); };
   change('2027-01-04');
-  const deal = { ID: '12', UF_CRM_DATETIME_START: '2027-01-04T12:00:00+03:00' };
-  requests[1].resolve([deal, {...deal, ID:'13', STAGE_SEMANTIC_ID:'F'}, {...deal, ID:'14', UF_CRM_DATETIME_START:'2027-01-04T09:00:00+03:00'}]);
+  assert.equal(requests[1].params.filter.UF_CRM_1726582733243, '111');
+  const deal = { ID: '12', UF_CRM_1726582733243: '111', UF_CRM_PRODUCTCONTROL:'Зал 70 (П)(2300) - 1шт', UF_CRM_DATETIME_START: '2027-01-04T12:00:00+03:00' };
+  requests[1].resolve([deal, {...deal, ID:'15', UF_CRM_1726582733243:'113'},
+    {...deal, ID:'16', UF_CRM_PRODUCTCONTROL:'Зал 45 (П)(2300) - 1шт'},
+    {...deal, ID:'13', STAGE_SEMANTIC_ID:'F'}, {...deal, ID:'14', UF_CRM_DATETIME_START:'2027-01-04T09:00:00+03:00'}]);
   await tick();
   requests[0].resolve([]);
   await tick();
   const cards = doc.querySelectorAll('.pass-agenda button');
-  assert.equal(cards.length, 2, doc.querySelector('.hint').textContent);
+  assert.deepEqual([...doc.querySelectorAll('.hall')].map(e => e.textContent), ['Зал 70', 'Зал 45']);
+  assert.equal(cards.length, 3, doc.querySelector('.hint').textContent);
   assert.ok(ui.needsTarget());
   cards[0].click();
   assert.equal(ui.commentId(), '14');
