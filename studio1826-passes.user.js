@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.15 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.16 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.15
+// @version      1.16.16
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.15';
+  const VERSION = '1.16.16';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -2378,6 +2378,7 @@
   }
 
   function showWait(node, message) {
+    node.classList.add('s26-waiting');
     const start = Date.now();
     const update = () => {
       const elapsed = Math.floor((Date.now() - start) / 1000);
@@ -2385,7 +2386,7 @@
     };
     update();
     const timer = setInterval(update, 1000);
-    return { stage(text) { message = text; update(); }, stop() { clearInterval(timer); } };
+    return { stage(text) { message = text; update(); }, stop() { clearInterval(timer); node.classList.remove('s26-waiting'); } };
   }
 
   function protectWrite(dialog, active) {
@@ -3135,6 +3136,7 @@
     }))].join('\n');
     if (!numbers.length) status.textContent = 'В комментарии нет номеров. Введите госномер или три цифры.';
     const confirm = make('button', 's-textbtn', 'Подтвердить и рассчитать'); confirm.type = 'button';
+    confirmList.oninput = () => confirmList.removeAttribute('aria-invalid');
     resultView.append(confirmList); footer.prepend(confirm);
     const approved = await new Promise(resolve => {
       dialog.addEventListener('close', () => resolve(false), { once: true });
@@ -3143,7 +3145,11 @@
           const selected = confirmedCars(confirmList.value);
           numbers = selected.numbers;
           request = { ...request, plates: selected.plates, comment: numbers.join(' ') };
-        } catch (error) { status.textContent = error.message; return; }
+        } catch (error) {
+          confirmList.setAttribute('aria-invalid', 'true');
+          status.textContent = error.message;
+          return;
+        }
         confirm.disabled = true;
         resolve(true);
       };

@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.16.5 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.16.6 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.16.5
+// @version      5.16.6
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.16.5';
+    const VERSION = '5.16.6';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -2253,6 +2253,40 @@
                 transition: opacity .4s ease, transform .4s ease;
                 pointer-events: none;
                 display: none;
+            }
+            @media (prefers-reduced-motion: no-preference) {
+                @keyframes s26-enter {
+                    from { opacity: 0; translate: 0 7px; scale: .985; }
+                }
+                @keyframes s26-veil { from { opacity: 0; } }
+                @keyframes s26-turn { to { rotate: 360deg; } }
+                @keyframes s26-nudge {
+                    25%, 75% { translate: -3px 0; }
+                    50% { translate: 3px 0; }
+                }
+                html.s26-motion #${WIDGET_ID}:not(.collapsed) .s-view:not([hidden]),
+                html.s26-motion dialog:is(#s1826-parking-board, #s1826-daily-passes, #${DAY_DIALOG_ID}, #${HISTORY_DIALOG_ID})[open] {
+                    animation: s26-enter 210ms cubic-bezier(.2,.8,.25,1);
+                }
+                html.s26-motion dialog:is(#s1826-parking-board, #s1826-daily-passes)[open]::backdrop {
+                    backdrop-filter: blur(3px);
+                    animation: s26-veil 170ms ease-out;
+                }
+                html.s26-motion :is(#${WIDGET_ID}, #s1826-parking-board, #s1826-daily-passes) button:enabled {
+                    transition: scale 150ms ease, filter 150ms ease, background-color 150ms ease;
+                }
+                html.s26-motion :is(#${WIDGET_ID}, #s1826-parking-board, #s1826-daily-passes) button:enabled:hover { filter: brightness(1.09); }
+                html.s26-motion :is(#${WIDGET_ID}, #s1826-parking-board, #s1826-daily-passes) button:enabled:active { scale: .96; }
+                html.s26-motion :is(#s1826-parking-board, #s1826-daily-passes) .s26-waiting::before {
+                    content: ''; display: inline-block; vertical-align: -.1em; margin-right: .55em;
+                    width: .8em; height: .8em; border: 2px solid currentColor;
+                    border-right-color: transparent; border-radius: 50%; animation: s26-turn .8s linear infinite;
+                }
+                html.s26-motion #s1826-parking-board textarea[aria-invalid="true"] { animation: s26-nudge 240ms ease; }
+                html.s26-motion #s1826-parking-board :is(.parking-table,.parking-results > .s-payout,.park-line,.park-alert,.park-total .s-payout),
+                html.s26-motion #s1826-daily-passes .daily-pass-list > * {
+                    animation: s26-enter 240ms 40ms ease-out backwards;
+                }
             }
             #${TOAST_ID}.visible { opacity: 1; transform: translateY(0); }
             #${TOAST_ID}.fade-out { opacity: 0; transform: translateY(8px); }
@@ -7296,7 +7330,22 @@
             /* Перенос оборудования между бронями: связанная группа функций. */
             const REUSE_KEYS = ['reuse', 'aliases', 'arrows', 'moveArrows'];
 
-            group('Оформление панели', 1, [
+            const motion = el('input', { type: 'checkbox', id: 's26-motion' });
+            const motionKey = 'studio1826.motion';
+            function applyMotion(enabled) {
+                motion.checked = enabled;
+                document.documentElement.classList.toggle('s26-motion', enabled);
+            }
+            let enabled = true;
+            try { enabled = localStorage.getItem(motionKey) !== 'off'; } catch {}
+            applyMotion(enabled);
+            motion.addEventListener('change', () => {
+                applyMotion(motion.checked);
+                try { localStorage.setItem(motionKey, motion.checked ? 'on' : 'off'); } catch {}
+            });
+
+            group('Оформление панели', 2, [
+                el('label', { className: 'st-check' }, [motion, 'Анимации панели, парковки и сверки пропусков']),
                 el('div', { className: 's-switch', role: 'group', 'aria-label': 'Оформление панели' }, [
                     el('button', { type: 'button', 'data-skin-choice': 'light' }, ['Светлое']),
                     el('button', { type: 'button', 'data-skin-choice': 'dark' }, ['Тёмное'])
