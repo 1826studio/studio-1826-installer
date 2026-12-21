@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.16 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.17 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.16
+// @version      1.16.17
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.16';
+  const VERSION = '1.16.17';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1089,6 +1089,12 @@
     .s1826p select, .s1826p progress { width:100%; min-width:0; }
     .s1826p select { padding:7px; border:1px solid #c9d4e6; border-radius:7px; color:#222; background:white; }
     .s1826p .append-pass { display:grid; gap:7px; padding-top:8px; border-top:1px solid #ddd; }
+    .s1826p .pass-agenda { max-height:min(190px,24vh); overflow:auto; overscroll-behavior:contain; }
+    .s1826p .pass-agenda button { display:block; width:100%; padding:7px 9px; margin:0 0 4px; cursor:pointer;
+      font:12px/1.45 system-ui; text-align:left; overflow-wrap:anywhere; color:#344054; background:#f6f8fb; border:1px solid #dde4ee; border-radius:8px; }
+    .s1826p .pass-agenda button:hover { border-color:#749efa; }
+    .s1826p .pass-agenda button[aria-pressed=true] { border-color:#2563eb; background:#e9f1ff; color:#1649a7; }
+    .s1826p .pass-agenda button[aria-pressed=true]::before { content:"✓ "; }
     .s1826p .append-pass[hidden] { display:none; }
     .s1826p .confirm-title { white-space:pre-wrap; overflow-wrap:anywhere; }
     .s1826p h3 { margin: 0; font-size: 15px; display: flex; justify-content: space-between; }
@@ -3742,6 +3748,31 @@
     return navigator.locks ? navigator.locks.request('s1826-comment-' + id, save) : save();
   }
 
+  function butlerChat(anchor) {
+    const title = anchor?.closest('.bx-im-content-chat__container')
+      ?.querySelector('.bx-im-chat-header__info .bx-im-elements-editable-chat-title__wrap, .bx-im-chat-header__info .bx-im-chat-title__text');
+    return !!title?.getClientRects().length && /^Дворецкий\s*[-–—]\s*Открытая линия$/i.test(textOf(title));
+  }
+
+  async function dayRentals(day, current) {
+    const start = Date.parse(day + 'T00:00:00+03:00');
+    const filter = { '>=UF_CRM_DATETIME_START': new Date(start).toISOString(),
+      '<UF_CRM_DATETIME_START': new Date(start + 86400000).toISOString() };
+    const rows = new Map();
+    for (let offset = 0; offset < 1000 && current(); offset += 50) {
+      const page = await bitrixRest('crm.deal.list', { filter, order: { ID: 'ASC' }, start: offset,
+        select: [...DEAL_SELECT, 'STAGE_SEMANTIC_ID'] });
+      if (!Array.isArray(page)) throw new Error('Не удалось получить расписание.');
+      for (const deal of page) {
+        const row = dealSummary(deal, day);
+        if (/^\d+$/.test(row.id) && row.iso === day && !row.cancelled && deal.STAGE_SEMANTIC_ID !== 'F') rows.set(row.id, row);
+      }
+      if (page.length < 50) return sortDeals([...rows.values()]);
+    }
+    if (current()) throw new Error('Слишком много броней за день.');
+    return [];
+  }
+
   function installCommentAction(ui) {
     const before = document.createElement('section');
     before.className = 'append-pass pre-comment';
@@ -3751,16 +3782,73 @@
     const target = before.querySelector('select');
     const hint = before.querySelector('.hint');
     ui.summary.before(before);
-    ui.needsTarget = () => enabled.checked && !target.value;
-    ui.lockTarget = running => { enabled.disabled = target.disabled = running; };
+    const agenda = document.createElement('div');
+    agenda.className = 'pass-agenda';
+    agenda.hidden = true;
+    hint.setAttribute('role', 'status');
+    hint.after(agenda);
+    let calendar = null;
+    const currentDay = state => calendar === state && enabled.checked && ui.from.value === state.day &&
+      ui.chat === dialogKey() && butlerChat(ui.anchor);
+    async function showDay(day) {
+      const state = calendar = { day, id: '' };
+      const current = () => currentDay(state);
+      target.hidden = true;
+      target.value = '';
+      agenda.hidden = false;
+      agenda.replaceChildren();
+      ui.refresh();
+      if (!day) { hint.textContent = 'Выберите дату пропуска.'; return; }
+      hint.textContent = 'Загружаю брони на ' + humanDate(day) + '…';
+      try {
+        const rows = await dayRentals(day, current);
+        if (!current()) return;
+        hint.textContent = humanDate(day) + (rows.length ? ' · Выберите бронь (' + rows.length + ')' : ' · Нет активных броней.');
+        for (const row of rows) {
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.setAttribute('aria-pressed', 'false');
+          const line = document.createElement('strong');
+          line.textContent = [row.time, row.hall, row.branch].filter(Boolean).join(' · ');
+          card.append(line, document.createElement('br'), row.title.includes(row.id) ? row.title : '№' + row.id + ' · ' + row.title);
+          card.onclick = () => {
+            if (ui.running || !current()) return;
+            agenda.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed', 'false');
+            card.setAttribute('aria-pressed', 'true');
+            state.id = row.id;
+            hint.textContent = humanDate(day) + ' · Выбрана бронь №' + row.id;
+            ui.refresh();
+          };
+          agenda.append(card);
+        }
+      } catch (error) {
+        if (!current()) return;
+        hint.textContent = error.message;
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = 'Загрузить ещё раз';
+        retry.onclick = () => { if (!ui.running && current()) showDay(day); };
+        agenda.append(retry);
+      }
+    }
+    ui.needsTarget = () => enabled.checked && !ui.commentId();
+    ui.lockTarget = running => { enabled.disabled = target.disabled = running;
+      agenda.inert = running; };
     ui.resetTarget = () => {
       enabled.checked = false;
       target.value = '';
-      target.hidden = hint.hidden = true;
+      calendar = null;
+      agenda.replaceChildren();
+      agenda.hidden = target.hidden = hint.hidden = true;
       ui.refresh();
     };
     function syncTarget() {
       if (!enabled.checked || ui.running) return;
+      if (ui.chat === dialogKey() && butlerChat(ui.anchor)) {
+        if (calendar?.day !== ui.from.value) showDay(ui.from.value);
+        return;
+      }
+      if (calendar) return ui.resetTarget();
       const ids = ui.chat === dialogKey() ? rentalIds(ui.anchor) : [];
       if (fillRentals(target, ids)) {
         hint.textContent = ids.length ? 'После оформления допишем только подтверждённые имена и госномера.' :
@@ -3775,7 +3863,11 @@
       syncTarget();
     };
     target.onchange = ui.refresh;
-    ui.commentId = () => enabled.checked ? target.value : null;
+    ui.from.addEventListener('change', syncTarget);
+    ui.panel.querySelectorAll('.days button').forEach(b => b.addEventListener('click', syncTarget));
+    ui.commentId = () => !enabled.checked ? null : calendar ? (currentDay(calendar) ? calendar.id : '') : target.value;
+    ui.validTarget = id => calendar ? currentDay(calendar) && calendar.id === id :
+      !butlerChat(ui.anchor) && rentalIds(ui.anchor).includes(id);
     const box = document.createElement('section');
     box.className = 'append-pass'; box.hidden = true;
     box.innerHTML = '<select aria-label="Бронирование для комментария"></select><button type="button" class="main">Добавить имена к комментарию</button><div class="hint" role="status"></div>';
@@ -3830,7 +3922,7 @@
     const date = ui.from.value, key = local ? '' : dialogKey(), anchor = ui.anchor;
     if (!names.length || invalid.length || !date) return;
     const id = local ? null : ui.commentId();
-    const valid = () => local || (key === dialogKey() && anchor?.isConnected && (!id || rentalIds(anchor).includes(id)));
+    const valid = () => local || (key === dialogKey() && anchor?.isConnected && (!id || (date === ui.from.value && ui.validTarget(id))));
     if (id === '' || !valid()) { ui.summary.textContent = 'Проверьте диалог и выбор брони.'; return; }
     ui.summary.classList.remove('warning');
     beginDiagnostic(ui.panel, local ? 'local_create' : 'booking');

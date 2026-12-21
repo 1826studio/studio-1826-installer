@@ -1,0 +1,54 @@
+// NODE_PATH=<путь к node_modules с jsdom> node tests/ui-butler.js
+const { JSDOM } = require('jsdom');
+const assert = require('node:assert/strict');
+const script = require('node:fs').readFileSync(require.resolve('../studio1826-passes.user.js'), 'utf8');
+const lib = require('../studio1826-passes.user.js');
+const { window } = new JSDOM(`<div class="bx-im-content-chat__container">
+  <div class="bx-im-chat-header__info"><span class="bx-im-elements-editable-chat-title__wrap">Дворецкий - Открытая линия</span></div>
+  <button></button></div><main><input type="date" value="2027-01-03"><summary></summary><ol></ol></main>`);
+const doc = window.document;
+const title = doc.querySelector('span');
+title.getClientRects = () => [{}];
+const requests = [];
+const deps = { ...lib, document: doc, Option: window.Option, dialogKey: () => '', textOf: el => el.textContent,
+  DEAL_SELECT: [], dealCache: new Map(), bitrixRest: (method, params) => new Promise(resolve => requests.push({ method, params, resolve })) };
+const install = Function(...Object.keys(deps), script.slice(script.indexOf('  function rentalIds('),
+  script.indexOf('  async function manualPasses(')) + '\nreturn installCommentAction;')(...Object.values(deps));
+const ui = { panel: doc.querySelector('main'), chat: '', anchor: doc.querySelector('button'), from: doc.querySelector('input'),
+  status: doc.querySelector('ol'), summary: doc.querySelector('summary'), refresh() {} };
+install(ui);
+const check = doc.querySelector('[type=checkbox]');
+const tick = () => new Promise(resolve => setImmediate(resolve));
+async function run() {
+  assert.equal(requests.length, 0);
+  check.click();
+  assert.equal(requests[0].params.filter['>=UF_CRM_DATETIME_START'], '2027-01-02T21:00:00.000Z');
+  const change = day => { ui.from.value = day; ui.from.dispatchEvent(new window.Event('change')); };
+  change('2027-01-04');
+  const deal = { ID: '12', UF_CRM_DATETIME_START: '2027-01-04T12:00:00+03:00' };
+  requests[1].resolve([deal, {...deal, ID:'13', STAGE_SEMANTIC_ID:'F'}, {...deal, ID:'14', UF_CRM_DATETIME_START:'2027-01-04T09:00:00+03:00'}]);
+  await tick();
+  requests[0].resolve([]);
+  await tick();
+  const cards = doc.querySelectorAll('.pass-agenda button');
+  assert.equal(cards.length, 2, doc.querySelector('.hint').textContent);
+  assert.ok(ui.needsTarget());
+  cards[0].click();
+  assert.equal(ui.commentId(), '14');
+  assert.ok(ui.validTarget('14'));
+  title.textContent = 'Клиент';
+  assert.ok(!ui.validTarget('14'));
+  title.textContent = 'Дворецкий - Открытая линия';
+  change('2027-01-05');
+  assert.ok(ui.needsTarget());
+  check.click();
+  requests[2].resolve([]);
+  await tick();
+  assert.equal(ui.commentId(), null);
+  title.textContent = 'Клиент';
+  check.click();
+  assert.equal(requests.length, 3);
+  assert.equal(doc.querySelector('select').hidden, false);
+  console.log('OK');
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });
