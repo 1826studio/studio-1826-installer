@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.21 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.22 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.21
+// @version      1.16.22
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.21';
+  const VERSION = '1.16.22';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1289,6 +1289,10 @@
     }, null, 2);
     const box = document.createElement('div');
     box.className = 's1826-diagnostic';
+    box.setAttribute('role', 'alert');
+    const label = document.createElement('strong');
+    label.textContent = 'Ошибка';
+    box.append(label);
     box.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:13px';
     const button = document.createElement('button');
     button.type = 'button';
@@ -1303,7 +1307,7 @@
       link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     };
-    if (trace?.recoveryReason) {
+    if (trace?.recoveryReason && trace.operation !== 'products_write') {
       const link = document.createElement('a');
       link.href = DEFAULT_GUESTS_URL;
       link.target = '_blank';
@@ -1312,8 +1316,11 @@
       box.append(link);
     }
     box.append(button, 'Отправьте файл Илье.');
-    const anchor = panel.querySelector('.summary, [role="status"]');
-    if (anchor) anchor.after(box);
+    const anchor = panel.querySelector('.summary') || panel.querySelector('[role="status"]:not([hidden])');
+    if (anchor) {
+      anchor.classList.add('s1826-error-status');
+      anchor.after(box);
+    }
     else panel.append(box);
   }
 
@@ -1357,6 +1364,15 @@
   }
 
   const PANEL_CSS = `
+      .s1826-error-status:has(+ .s1826-diagnostic), .s1826-diagnostic {
+        color:#b42318 !important; background:#fff1f0 !important; border-radius:7px; padding:8px 10px;
+      }
+      .s1826-error-status:has(+ .s1826-diagnostic) { font-weight:600 !important; }
+      .s1826-diagnostic button.s1826p-btn {
+        color:#fff !important; background:#b42318 !important; font-weight:600 !important;
+        padding:7px 10px !important; border-radius:6px; border:0; cursor:pointer;
+      }
+      .s1826-diagnostic button.s1826p-btn:hover { background:#911c14 !important; }
     .s1826p-toggle { position: fixed; z-index: 99999; padding: 9px 13px; border: 0; border-radius: 10px;
       background: #1f6feb; color: #fff; font: 600 13px system-ui; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
     .s1826p { position: fixed; z-index: 99999; width: 360px; max-height: 80vh; display: none; flex-direction: column;
@@ -3266,7 +3282,7 @@
       } catch (e) {
         products = null; selectedId = '';
         summary.textContent = e.issue ? 'Не удалось получить товары брони.' : e.message;
-        if (e.issue) offerDiagnostic(section, e.issue);
+        offerDiagnostic(section, e.issue || 'lookup_failed');
       }
       finally { wait.stop(); loading = false; refresh.disabled = false; select.disabled = false; if (products) render(products); }
     };
@@ -4023,7 +4039,7 @@
 
   function rentalIds(anchor) {
     if (!anchor?.isConnected || !anchor.getClientRects().length) return [];
-    const scope = anchor.closest('.bx-im-dialog-chat__container, .bx-im-content-chat, .bx-imol-content-openlines, [data-dialog-id]') || document;
+    const scope = anchor.closest('.bx-im-dialog-chat__container, .bx-im-content-chat__container, .bx-im-content-chat, .bx-imol-content-openlines, [data-dialog-id]') || document;
     const ids = new Set();
     for (const a of scope.querySelectorAll('a[href*="/crm/deal/details/"]')) {
       if (!a.getClientRects().length || a.closest('[aria-hidden=true], .s1826p') || a.origin !== location.origin) continue;
@@ -4031,6 +4047,86 @@
       if (match && (a.classList.contains('bx-im-attach-link__link') || /аренда/i.test(a.textContent))) ids.add(match[1]);
     }
     return [...ids];
+  }
+
+  function ordinaryContext(anchor) {
+    const scope = anchor.closest('.bx-im-content-chat__container, [data-dialog-id]') || document;
+    const contacts = new Set([...scope.querySelectorAll('a[href*="/crm/contact/details/"]')]
+      .filter(a => a.origin === location.origin && a.getClientRects().length && !a.closest('[aria-hidden=true]'))
+      .map(a => /^\/crm\/contact\/details\/([1-9]\d*)\/?$/.exec(a.pathname)?.[1]).filter(Boolean));
+    const title = scope.querySelector('.bx-im-elements-editable-chat-title__wrap, .bx-im-chat-title__text, .bx-im-dialog-header__title');
+    const ids = rentalIds(anchor);
+    const contact = contacts.size > 1 ? null : [...contacts][0] || '';
+    const identity = JSON.stringify([dialogKey(), scope.dataset?.dialogId, title?.textContent.trim(), contact]);
+    return { contact, ids, identity, key: JSON.stringify([identity, ids]) };
+  }
+
+  function ordinaryPicker(list, note, changed) {
+    let state;
+    const current = item => !!item && state === item && item.anchor.isConnected &&
+      !butlerChat(item.anchor) && item.key === ordinaryContext(item.anchor).key;
+    function reset() {
+      state = null;
+      list.value = '';
+      list.replaceChildren();
+      note.parentElement.querySelector(':scope > .s1826-diagnostic')?.remove();
+    }
+    async function load(anchor, day) {
+      const context = ordinaryContext(anchor);
+      if (state?.day === day && state?.anchor === anchor && state.key === context.key) return;
+      reset();
+      const item = state = { anchor, day, key:context.key };
+      changed();
+      if (!day) { note.textContent = 'Выберите дату пропуска.'; return; }
+      note.textContent = 'Ищу брони клиента на ' + humanDate(day) + '…';
+      const valid = () => current(item);
+      const chat = /^chat(\d+)$/.exec(dialogKey());
+      const contact = chat ? bitrixRest('imopenlines.dialog.get', { CHAT_ID:chat[1] }).then(data => {
+        const id = /CONTACT\|([1-9]\d*)/.exec([data?.entity_data_2, data?.entity_data_1].join(' '))?.[1];
+        return context.contact === null || (id && context.contact && id !== context.contact) ? null : id || context.contact;
+      }).catch(() => null) : context.contact;
+      try {
+        const [rows, id] = await Promise.all([dayRentals(day, valid, false), contact]);
+        if (!valid()) return;
+        const linked = rows.filter(r => context.ids.includes(r.id));
+        const matched = id ? rows.filter(r => r.contact === id) : [];
+        const first = new Set([...matched, ...linked]);
+        const unique = first.size === 1 && (id ? matched.length === 1 : id !== null && context.ids.length === 1);
+        list.value = unique ? [...first][0].id : '';
+        note.textContent = !rows.length ? 'На эту дату нет активных броней.' :
+          unique ? (id ? 'Совпали контакт и дата.' : 'Совпали ссылка из чата и дата.') :
+          first.size ? 'Проверьте брони в начале списка и выберите нужную.' :
+          'Совпадений нет. Выберите бронь вручную.';
+        for (const row of new Set([...first, ...rows])) {
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.textContent = ['Аренда №' + row.id, row.time, row.group, row.branch,
+            matched.includes(row) ? 'Контакт' : linked.includes(row) ? 'Из чата' : ''].filter(Boolean).join(' · ');
+          card.setAttribute('aria-pressed', String(row.id === list.value));
+          card.onclick = () => {
+            if (list.inert || !valid()) return;
+            list.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed', 'false');
+            card.setAttribute('aria-pressed', 'true');
+            list.value = row.id;
+            note.textContent = 'Выбрана бронь №' + row.id + ' · ' + humanDate(day);
+            changed();
+          };
+          list.append(card);
+        }
+        list.scrollTop = 0;
+        changed();
+      } catch (error) {
+        if (!valid()) return;
+        note.textContent = 'Не удалось загрузить брони.';
+        offerDiagnostic(note.parentElement, error.issue || 'lookup_failed');
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = 'Загрузить ещё раз';
+        retry.onclick = () => { if (valid() && !list.inert) { reset(); load(anchor, day); } };
+        list.append(retry);
+      }
+    }
+    return { reset, load, valid: (id, day) => !!id && current(state) && state.day === day && list.value === id };
   }
 
   function fillRentals(select, ids) {
@@ -4069,9 +4165,9 @@
     return !!title?.getClientRects().length && /^Дворецкий\s*[-–—]\s*Открытая линия$/i.test(textOf(title));
   }
 
-  async function dayRentals(day, current) {
+  async function dayRentals(day, current, pavOnly = true) {
     const start = Date.parse(day + 'T00:00:00+03:00');
-    const filter = { UF_CRM_1726582733243: '111', '>=UF_CRM_DATETIME_START': new Date(start).toISOString(),
+    const filter = { ...(pavOnly ? { UF_CRM_1726582733243: '111' } : {}), '>=UF_CRM_DATETIME_START': new Date(start).toISOString(),
       '<UF_CRM_DATETIME_START': new Date(start + 86400000).toISOString() };
     const rows = new Map();
     for (let offset = 0; offset < 1000 && current(); offset += 50) {
@@ -4079,7 +4175,7 @@
         select: [...DEAL_SELECT, 'CONTACT_ID', 'STAGE_SEMANTIC_ID'] });
       if (!Array.isArray(page)) throw new Error('Не удалось получить расписание.');
       for (const deal of page) {
-        if (String(deal.UF_CRM_1726582733243) !== '111') continue;
+        if (pavOnly && String(deal.UF_CRM_1726582733243) !== '111') continue;
         const row = dealSummary(deal, day);
         row.contact = String(deal.CONTACT_ID || '');
         const hall = /зал\s*(\d{2,3})(?!\d)/i.exec(row.hall || row.title);
@@ -4190,7 +4286,9 @@
     ui.needsTarget = () => enabled.checked && !ui.commentId();
     ui.lockTarget = running => { enabled.disabled = target.inert = running;
       agenda.inert = running; };
+    const ordinary = ordinaryPicker(target, hint, () => ui.refresh());
     ui.resetTarget = () => {
+      ordinary.reset();
       enabled.checked = false;
       target.value = '';
       calendar = null;
@@ -4202,38 +4300,40 @@
     function syncTarget() {
       if (!enabled.checked || ui.running) return;
       if (ui.chat === dialogKey() && butlerChat(ui.anchor)) {
+        if (!calendar) ordinary.reset();
         if (calendar?.day !== ui.from.value) showDay(ui.from.value);
         return;
       }
       if (calendar) return ui.resetTarget();
-      const ids = ui.chat === dialogKey() ? rentalIds(ui.anchor) : [];
-      if (fillRentals(target, ids)) {
-        hint.textContent = ids.length ? 'После оформления допишем только подтверждённые имена и госномера.' :
-          'Откройте сообщение со ссылкой «Аренда №…» или снимите галочку.';
-        ui.refresh();
-      }
+      if (ui.chat === dialogKey()) ordinary.load(ui.anchor, ui.from.value);
+      else ordinary.reset();
     }
     enabled.onchange = () => {
       if (!enabled.checked) return ui.resetTarget();
       target.hidden = hint.hidden = false;
-      delete target.dataset.ids;
       syncTarget();
     };
-    target.onchange = ui.refresh;
     ui.from.addEventListener('change', syncTarget);
     ui.panel.querySelectorAll('.days button').forEach(b => b.addEventListener('click', syncTarget));
     ui.commentId = () => !enabled.checked ? null : calendar ? (currentDay(calendar) ? calendar.id : '') : target.value;
     ui.validTarget = id => calendar ? currentDay(calendar) && calendar.id === id :
-      !butlerChat(ui.anchor) && rentalIds(ui.anchor).includes(id);
+      ordinary.valid(id, ui.from.value);
     const box = document.createElement('section');
     box.className = 'append-pass'; box.hidden = true;
     box.innerHTML = '<div class="pass-agenda" role="group" aria-label="Бронирование для комментария"></div><button type="button" class="main">Добавить имена к комментарию</button><div class="hint" role="status"></div>';
     const [select, button, note] = box.children;
     ui.status.after(box);
     let batch;
-    const valid = (item, id) => !!item && item === batch && item.key === dialogKey() && rentalIds(item.anchor).includes(id);
+    const after = ordinaryPicker(select, note, () => { button.disabled = !select.value; });
+    const valid = (item, id) => !!item && item === batch && item.key === dialogKey() &&
+      (item.butler ? butlerChat(item.anchor) && rentalIds(item.anchor).includes(id) : after.valid(id, item.day));
     function options() {
       if (!batch || ui.running) return;
+      if (!batch.butler) {
+        if (batch.identity !== ordinaryContext(batch.anchor).identity) return ui.setBatch(null);
+        if (batch.key === dialogKey() && !butlerChat(batch.anchor)) after.load(batch.anchor, batch.day);
+        return;
+      }
       const ids = batch.key === dialogKey() ? rentalIds(batch.anchor) : [];
       if (!fillRentals(select, ids)) return;
       button.disabled = !select.value;
@@ -4241,7 +4341,11 @@
     }
     ui.syncRentals = () => { syncTarget(); options(); };
     ui.setBatch = item => {
-      batch = item; box.hidden = !item; delete select.dataset.ids; select.value = '';
+      after.reset();
+      button.disabled = true;
+      batch = item && { ...item, butler: butlerChat(item.anchor), identity: ordinaryContext(item.anchor).identity };
+      box.hidden = !item;
+      delete select.dataset.ids;
       if (item) options();
     };
     select.onchange = () => { button.disabled = !select.value; };

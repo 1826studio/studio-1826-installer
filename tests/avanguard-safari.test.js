@@ -87,7 +87,7 @@ test('после пропажи ответа проверяем задержку
 });
 
 function dialogMock(w) {
-  const el = () => ({ style: {}, append() {}, prepend() {}, remove() {} });
+  const el = () => ({ style: {}, setAttribute() {}, append() {}, prepend() {}, remove() {} });
   w.env.document = { createElement: el };
   w.values.clear();
   return { ...el(), isConnected: true, tagName: 'DIALOG', open: true,

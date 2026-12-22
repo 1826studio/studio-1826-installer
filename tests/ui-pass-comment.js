@@ -12,7 +12,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     let failures = 1, loseReply = false;
     const guests = [{ id: 1, name: 'Другой Гость', carNumber: 'В123ТТ', carRegion: '99',
       dateStart: '2027-01-02T21:00:00Z', dateFinish: '2027-01-03T20:59:59Z' }];
-    const deal = { ID: '42', TITLE: 'Аренда №42', COMMENTS: '<b>Сохранить текст</b><br>Иванов Иван', UF_CRM_DATETIME_START: '2027-01-03T12:00:00+03:00' };
+    const deal = { ID: '42', CONTACT_ID:'1', UF_CRM_1726582733243:'111', TITLE: 'Аренда №42', COMMENTS: '<b>Сохранить текст</b><br>Иванов Иван', UF_CRM_DATETIME_START: '2027-01-03T12:00:00+03:00' };
     await context.exposeBinding('getJob', (_, k, d) => store.get(k) ?? d);
     await context.exposeBinding('setJob', (_, k, v) => { store.set(k, v); });
     await context.exposeBinding('openTab', (_, url) => { opened.push(url); });
@@ -61,6 +61,8 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     await page.getByText('📅 Брони клиента').click();
     const bookings = page.locator('#s1826p-bk');
     await bookings.getByText('Скачать диагностику').waitFor();
+    assert.equal(await bookings.locator('.s1826-error-status').evaluate(el => getComputedStyle(el).color), 'rgb(180, 35, 24)');
+    assert.equal(await bookings.getByText('Скачать диагностику').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(180, 35, 24)');
     assert.doesNotMatch(await bookings.innerText(), /SECRET_CONTACT|Bitrix/);
     await bookings.locator('[data-f="reload"]').click();
     await bookings.locator('.card').waitFor();
@@ -75,7 +77,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     await ui.getByText(/уже оформлен, пропускаю/).waitFor();
     const select = ui.getByLabel('Бронирование для комментария');
     await select.getByRole('button', { name:/Аренда №42/ }).click();
-    assert.equal(await select.locator('button').count(), 2);
+    assert.equal(await select.locator('button').count(), 1);
     assert.deepEqual(posts.map(p => p.name), ['Петров Петр']);
     assert.equal(opened.length, 0);
     const add = ui.getByText('Добавить имена к комментарию');
@@ -101,11 +103,10 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     assert.equal(await check.isChecked(), false);
     await ui.locator('textarea').fill('Соколова Анна\nПетров Петр');
     await check.check();
-    assert.ok(await ui.locator('.start').isDisabled());
-    await target.getByRole('button', { name:/Аренда №42/ }).click();
+    await target.locator('[aria-pressed=true]').waitFor();
     await ui.locator('.from').fill('2027-01-04');
-    await ui.locator('.start').click();
-    await ui.locator('.summary').getByText(/дата не совпадает/).waitFor();
+    await ui.getByText('На эту дату нет активных броней.').waitFor();
+    assert.ok(await ui.locator('.start').isDisabled());
     assert.equal(posts.length, 1);
     await ui.locator('.from').fill('2027-01-03');
     await ui.locator('.start').click();
