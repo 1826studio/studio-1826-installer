@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.20 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.21 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.20
+// @version      1.16.21
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.20';
+  const VERSION = '1.16.21';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -729,24 +729,57 @@
   }
 
   // Добавляем отдельную строку: другие товары, скидки и существующие строки не перезаписываются.
-  async function addMissingParking(rest, dealId, request, report, expectedProducts) {
+  async function addMissingParking(rest, dealId, request, report, expectedProducts, trace = {}) {
+    trace.writeAttempted = false;
+    trace.phase = 'deal';
     if (!/^\d+$/.test(String(dealId))) throw new Error('Не выбрана бронь');
     const deal = await rest('crm.deal.get', { id: dealId });
     if (!parkingDealMatches(deal, request)) throw new Error('Дата, номера, валюта или статус брони изменились — выполните сверку заново');
+    trace.phase = 'products';
     const products = await rest('crm.deal.productrows.get', { id: dealId });
     const plan = parkingReconciliation(products, report);
     if (!plan.complete) throw new Error('Не все машины рассчитаны — добавление заблокировано');
     if (JSON.stringify(products) !== JSON.stringify(expectedProducts)) throw new Error('Товары изменились после сверки. Нажмите «Обновить сверку»');
     if (Math.abs(plan.bookedAmount - plan.bookedHours * 150) > .01) throw new Error('Проверьте цену парковки в товарах');
     if (!plan.deltaHours) return { products, plan, added: 0 };
-    const product = await rest('crm.product.get', { id: PARKING_CATALOG.id });
-    if (!product || product.NAME !== PARKING_CATALOG.name || product.ACTIVE === 'N') throw new Error('Не найден действующий товар «Парковка (1 час) (П)»');
-    await rest('crm.item.productrow.add', { fields: { ownerId: Number(dealId), ownerType: 'D', productId: PARKING_CATALOG.id,
-      price: 150, quantity: plan.deltaHours, measureCode: PARKING_CATALOG.measureCode, taxIncluded: 'N', discountRate: 0 } });
-    const saved = await rest('crm.deal.productrows.get', { id: dealId });
-    const after = parkingReconciliation(saved, report);
-    if (after.bookedHours !== plan.bookedHours + plan.deltaHours || Math.abs(after.bookedAmount - plan.bookedAmount - plan.deltaAmount) > .01) {
-      throw new Error('Не удалось подтвердить результат записи.');
+    trace.phase = 'catalog';
+    let product;
+    try {
+      product = await rest('crm.product.get', { id: PARKING_CATALOG.id });
+    } catch (error) {
+      if (error.issue !== 'bitrix_error') throw error;
+      trace.phase = 'catalog_alt';
+      const { product: item } = await rest('catalog.product.get', { id: PARKING_CATALOG.id });
+      if (Number(item?.id) === PARKING_CATALOG.id && item.active === 'Y') product = { NAME: item.name, ACTIVE: item.active };
+    }
+    if (!product || product.NAME !== PARKING_CATALOG.name || product.ACTIVE !== 'Y') throw new Error('Не найден действующий товар «Парковка (1 час) (П)»');
+    trace.phase = 'add';
+    trace.writeAttempted = true;
+    let writeError;
+    try {
+      await rest('crm.item.productrow.add', { fields: { ownerId: Number(dealId), ownerType: 'D', productId: PARKING_CATALOG.id,
+        price: 150, quantity: plan.deltaHours, measureCode: PARKING_CATALOG.measureCode } });
+    } catch (error) {
+      writeError = error;
+      trace.recoveryReason = error.issue === 'bitrix_timeout' ? 'bitrix_timeout' : 'bitrix_error';
+    }
+    // Ответ мог потеряться после сохранения. Повторяем только чтение.
+    trace.phase = 'verify';
+    let saved, after;
+    for (const delay of [0, 800, 1600]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      try {
+        saved = await rest('crm.deal.productrows.get', { id: dealId });
+      } catch (error) {
+        if (error.issue !== 'bitrix_timeout' || delay) throw error;
+        continue;
+      }
+      after = parkingReconciliation(saved, report);
+      if (after.bookedHours === plan.bookedHours + plan.deltaHours && Math.abs(after.bookedAmount - plan.bookedAmount - plan.deltaAmount) <= .01) break;
+      if (delay === 1600 || after.bookedHours !== plan.bookedHours || after.bookedAmount !== plan.bookedAmount) {
+        if (writeError) { trace.phase = 'add'; throw writeError; }
+        throw new Error('Не удалось подтвердить результат записи.');
+      }
     }
     return { products: saved, plan: after, added: plan.deltaHours };
   }
@@ -1245,7 +1278,7 @@
     const now = Date.now();
     const report = JSON.stringify({
       time: new Date(now).toISOString(), code: diagnosticCodes.has(code) ? code : 'unknown',
-      operation: trace?.operation, phase: trace?.phase,
+      operation: trace?.operation, phase: trace?.phase, reason: trace?.reason,
       elapsedMs: trace ? now - trace.started : undefined,
       browser: safari ? 'Safari' : /Chrome\//.test(navigator.userAgent) ? 'Chromium' : 'Other',
       online: navigator.onLine, site: location.hostname === 'my.avanguard.pro' ? 'Avanguard' : 'Bitrix',
@@ -3247,16 +3280,22 @@
         loading = false; sync.disabled = false; refresh.disabled = false; select.disabled = false; return;
       }
       protectWrite(dialog, true);
-      beginDiagnostic(section, 'products_write');
+      const trace = beginDiagnostic(section, 'products_write');
       const wait = showWait(summary, `Проверяю товары и добавляю часы в бронь №${id}…`);
       try {
-        const execute = () => addMissingParking(bitrixRest, id, request, report, products);
+        const execute = () => addMissingParking(bitrixRest, id, request, report, products, trace);
         const result = navigator.locks ? await navigator.locks.request(`s1826-parking-${id}`, execute) : await execute();
         products = result.products; loading = false;
         render(products, result.added ? `Добавлено ${result.added} ч · ${result.added * 150} ₽.` : 'Недостающих часов нет.');
       } catch (e) {
-        writeUncertain = true;
-        summary.textContent = (e.issue ? 'Битрикс не подтвердил результат.' : e.message) + ' Проверьте товары перед повтором.';
+        writeUncertain = !!trace.writeAttempted;
+        products = null; sync.disabled = true;
+        trace.reason = e.reason;
+        const stage = { deal: 'проверить бронь', products: 'прочитать товары', catalog: 'проверить каталог', catalog_alt: 'проверить каталог',
+          add: 'подтвердить добавление парковки', verify: 'подтвердить запись' }[trace.phase];
+        const reason = { rights: 'Недостаточно прав.', price: 'Нет прав на изменение цены.', limit: 'Превышен лимит запросов.', method: 'Метод недоступен.' }[e.reason];
+        summary.textContent = (e.issue ? 'Не удалось ' + stage + '.' + (reason ? ' ' + reason : '') : e.message)
+          + (writeUncertain ? ' Проверьте товары перед повтором.' : ' Запись не отправлена. Обновите сверку.');
         offerDiagnostic(section, e.issue || 'products_unconfirmed');
       } finally { wait.stop(); protectWrite(dialog, false); loading = false; refresh.disabled = false; select.disabled = false; }
     };
@@ -3711,7 +3750,12 @@
         try {
           const { id, result, error } = JSON.parse(e.detail);
           const w = restBridge.waiting.get(id);
-          if (w) { restBridge.waiting.delete(id); error ? w.reject(Object.assign(new Error('Битрикс не выполнил запрос.'), { issue: 'bitrix_error' })) : w.resolve(result); }
+          if (!w) return;
+          restBridge.waiting.delete(id);
+          if (!error) return w.resolve(result);
+          const reason = /изменения цены/i.test(error) ? 'price' : /ACCESS_DENIED|недостаточно прав|access denied/i.test(error) ? 'rights'
+            : /QUERY_LIMIT_EXCEEDED/i.test(error) ? 'limit' : /METHOD_NOT_FOUND/i.test(error) ? 'method' : undefined;
+          w.reject(Object.assign(new Error('Битрикс не выполнил запрос.'), { issue: 'bitrix_error', reason }));
         } catch (err) { /* чужое событие */ }
       });
       const tag = document.createElement('script');
@@ -3722,7 +3766,7 @@
           try {
             BX.rest.callMethod(q.method, q.params, function (res) {
               var err = res.error && res.error();
-              reply(err ? { id: q.id, error: String((err.ex && err.ex.error_description) || err) } : { id: q.id, result: res.data() });
+              reply(err ? { id: q.id, error: String((err.ex && err.ex.error) || err.error || '') + ' ' + String((err.ex && err.ex.error_description) || err.error_description || err) } : { id: q.id, result: res.data() });
             });
           } catch (ex) { reply({ id: q.id, error: String(ex && ex.message || ex) }); }
         });

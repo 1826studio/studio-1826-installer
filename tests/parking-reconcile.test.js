@@ -29,7 +29,7 @@ test('добавляет только разницу; повторный зап�
   assert.equal(added.added, 2);
   assert.equal(db.calls.filter(c => c.method === 'crm.item.productrow.add').length, 1);
   assert.deepEqual(db.rows()[1], hall);
-  assert.deepEqual(db.calls.find(c => c.method === 'crm.item.productrow.add').params.fields, { ownerId: 42, ownerType: 'D', productId: 65593, price: 150, quantity: 2, measureCode: 796, taxIncluded: 'N', discountRate: 0 });
+  assert.deepEqual(db.calls.find(c => c.method === 'crm.item.productrow.add').params.fields, { ownerId: 42, ownerType: 'D', productId: 65593, price: 150, quantity: 2, measureCode: 796 });
   await addMissingParking(db.rest, 42, request, report, db.rows());
   assert.equal(db.calls.filter(c => c.method === 'crm.item.productrow.add').length, 1);
 });
@@ -64,4 +64,59 @@ test('та же тройка цифр у другой машины и друга
   await assert.rejects(addMissingParking(db.rest, 42, { ...request, plates: { 123: 'В123ТТ 99' } }, report, initial), /номера/);
   await assert.rejects(addMissingParking(db.rest, 42, request, report, initial), /цену/);
   assert.equal(db.calls.some(c => c.method === 'crm.item.productrow.add'), false);
+});
+
+test('после ошибки чтения каталога сверяет активный товар по второму API', async () => {
+  const db = fake([hall, parking(1)]);
+  const rest = async (method, params) => {
+    if (method === 'crm.product.get') throw Object.assign(new Error(), { issue: 'bitrix_error' });
+    if (method === 'catalog.product.get') return { product: { id: 65593, active: 'Y', name: parking(1).PRODUCT_NAME } };
+    return db.rest(method, params);
+  };
+  assert.equal((await addMissingParking(rest, 42, request, report, db.rows())).added, 2);
+});
+
+test('отказ каталога до отправки отличим от ошибки записи', async () => {
+  const db = fake([hall]), trace = {};
+  const rest = async (method, params) => {
+    if (method.endsWith('product.get')) throw Object.assign(new Error('denied'), { issue: 'bitrix_error' });
+    return db.rest(method, params);
+  };
+  await assert.rejects(addMissingParking(rest, 42, request, report, db.rows(), trace), /denied/);
+  assert.equal(trace.phase, 'catalog_alt');
+  assert.equal(trace.writeAttempted, false);
+  assert.equal(db.calls.some(c => c.method.endsWith('.add')), false);
+});
+
+test('3 из 9 ч уже в товарах, ответ потерян и список обновился с задержкой — одна запись 6 ч', async () => {
+  const initial = [hall, parking(3)], db = fake(initial), trace = {};
+  let stale = false;
+  const rest = async (method, params) => {
+    if (stale && method === 'crm.deal.productrows.get') { stale = false; return initial; }
+    const result = await db.rest(method, params);
+    if (method === 'crm.item.productrow.add') {
+      stale = true;
+      throw Object.assign(new Error(), { issue: 'bitrix_error' });
+    }
+    return result;
+  };
+  const result = await addMissingParking(rest, 42, request, { rows: Array(3).fill(report.rows[0]) }, initial, trace);
+  assert.equal(result.added, 6);
+  assert.equal(result.plan.bookedAmount, 1350);
+  assert.equal(db.calls.filter(c => c.method.endsWith('.add')).length, 1);
+  assert.equal(trace.writeAttempted, true);
+});
+
+test('при отказе записи и неизменных товарах не повторяет добавление', async () => {
+  const db = fake([hall]), trace = {};
+  let attempts = 0;
+  const rest = async (method, params) => {
+    if (method !== 'crm.item.productrow.add') return db.rest(method, params);
+    attempts++;
+    throw Object.assign(new Error('denied'), { issue: 'bitrix_error', reason: 'rights' });
+  };
+  await assert.rejects(addMissingParking(rest, 42, request, report, db.rows(), trace), { reason: 'rights' });
+  assert.equal(attempts, 1);
+  assert.equal(trace.phase, 'add');
+  assert.equal(trace.writeAttempted, true);
 });
