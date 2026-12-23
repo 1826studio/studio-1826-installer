@@ -66,7 +66,7 @@ const mockHall = d => ({ ID:Number(d.ID), PRODUCT_ID:100, PRODUCT_NAME:d.UF_CRM_
     await page.addScriptTag({path:require.resolve('../studio1826.user.js')});
     await page.addScriptTag({path:require.resolve('../studio1826-passes.user.js')});
     const dialog = page.locator('#s1826-gear');
-    const open = ()=>page.getByRole('button',{name:'Добавить оборудование',exact:true}).click();
+    const open = ()=>page.getByRole('button',{name:'💡 Добавить оборудование',exact:true}).click();
     const click = name=>dialog.getByRole('button',{name,exact:true}).click();
     const close = async()=>{await click('Закрыть'); await dialog.waitFor({state:'detached'});};
     const shot = async name=>{if(process.env.GEAR_OUT) await dialog.screenshot({path:process.env.GEAR_OUT+'/'+name+'.png'});};

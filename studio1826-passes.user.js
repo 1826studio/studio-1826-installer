@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.27 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.28 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.27
+// @version      1.16.28
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.27';
+  const VERSION = '1.16.28';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -4471,7 +4471,7 @@
         const gear = document.createElement('button');
         gear.type = 'button';
         gear.className = 's1826p-btn s1826p-gear';
-        gear.textContent = 'Добавить оборудование';
+        gear.textContent = '💡 Добавить оборудование';
         gear.addEventListener('click', () => openGear(gear));
         wrap.append(icon, done, bookingsBtn, gear);
         shield(wrap);
