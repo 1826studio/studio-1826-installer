@@ -1,5 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
 const { chromium } = require('playwright');
 const source = require('node:fs').readFileSync(require.resolve('../studio1826-passes.user.js'), 'utf8');
 
@@ -145,7 +147,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     await ui.getByText('Скачать диагностику').waitFor();
     assert.equal(posts.length, 3);
     assert.equal(writes.length, 2);
-    await ui.screenshot({ path: '/private/tmp/1826-chrome-error.png' });
+    await ui.screenshot({ path: path.join(tmpdir(), '1826-chrome-error.png') });
     loseReply = true;
     await ui.locator('.start').click();
     await ui.getByText('Да, оформить').click();

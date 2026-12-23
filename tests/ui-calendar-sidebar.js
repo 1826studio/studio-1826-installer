@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { tmpdir } = require('node:os');
 const { chromium } = require('playwright');
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
@@ -38,13 +39,13 @@ const { chromium } = require('playwright');
     };
     await verify();
     assert.equal(await page.locator('[data-feature="notes"]').count(), 0);
-    await frame.locator('.desctop-right-bar').screenshot({ path:'/private/tmp/1826-sidebar-fixed.png' });
+    await frame.locator('.desctop-right-bar').screenshot({ path:path.join(tmpdir(), '1826-sidebar-fixed.png') });
     await page.setViewportSize({ width:900, height:650 });
     await frame.waitForFunction(() => parseFloat(document.querySelector('.place-select-container').style.getPropertyValue('--s26-pass-list-max')) < 200);
     await verify();
     await frame.evaluate(() => { const filters=document.getElementById('filters'); for(let i=0;i<20;i++){const label=document.createElement('label'); label.textContent='Зал '+i; filters.append(label);} });
     await verify();
-    await frame.locator('.desctop-right-bar').screenshot({ path:'/private/tmp/1826-sidebar-expanded-fixed.png' });
+    await frame.locator('.desctop-right-bar').screenshot({ path:path.join(tmpdir(), '1826-sidebar-expanded-fixed.png') });
     await button.click();
     await frame.getByText('Нет ответа от скрипта', {exact:false}).waitFor();
     // React заменяет контейнер — кнопка возвращается в новый список, не в старый wrapper.

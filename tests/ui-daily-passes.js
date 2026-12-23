@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { tmpdir } = require('node:os');
 const { chromium } = require('playwright');
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
@@ -78,7 +79,7 @@ const { chromium } = require('playwright');
     await first.uncheck();
     await dialog.getByText('Оформить 2 пропуска', { exact: true }).waitFor();
     await first.check();
-    await dialog.screenshot({ path: '/private/tmp/1826-daily-passes-preview.png' });
+    await dialog.screenshot({ path: path.join(tmpdir(), '1826-daily-passes-preview.png') });
     await dialog.getByRole('button', { name: 'Оформить 3 пропуска', exact: true }).click();
     await dialog.getByText(/Оформляю:.*Готово 0 из 3/).waitFor();
     await page.keyboard.press('Escape');
@@ -98,7 +99,7 @@ const { chromium } = require('playwright');
     assert.equal(await dialog.locator('.daily-issue').count(), 2);
     assert.equal(await dialog.locator('.daily-issue a').first().getAttribute('href'), '/crm/deal/details/1/');
     assert.equal(await dialog.locator('details[open]').count(), 0);
-    await dialog.screenshot({ path: '/private/tmp/1826-daily-review.png' });
+    await dialog.screenshot({ path: path.join(tmpdir(), '1826-daily-review.png') });
     await dialog.locator('summary').click();
     assert.equal(await dialog.locator('details .daily-pass-line:visible').count(), 5);
     assert.equal(posts.length, 3); assert.ok(queries.length > 4); assert.deepEqual(errors, []);
