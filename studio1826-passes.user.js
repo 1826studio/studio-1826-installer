@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.28 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.29 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.28
+// @version      1.16.29
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.28';
+  const VERSION = '1.16.29';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1379,7 +1379,7 @@
   const gearBranches = ['111', '113'];
   const gearDay = ms => new Date(ms + 10800000).toISOString().slice(0, 10);
   const gearTime = ms => new Date(ms + 10800000).toISOString().slice(11, 16);
-  const gearMoney = n => n.toLocaleString('ru-RU') + ' ₽';
+  const gearMoney = n => n.toLocaleString('ru-RU',{maximumFractionDigits:2}) + ' ₽';
   function gearDeal(d) {
     const branchId = String(d.UF_CRM_1726582733243);
     const start = Date.parse(d.UF_CRM_DATETIME_START), end = Date.parse(d.UF_CRM_DATETIME_END);
@@ -1445,6 +1445,13 @@
     const suffix = name => /\(([пс])\.?\)\s*$/i.exec(name)?.[1].toLowerCase();
     const matches = products.filter(p => !suffix(p.NAME) || suffix(p.NAME) === (branch === '111' ? 'п' : 'с'));
     if (!matches.length) throw new Error(item.name + ' · товар не найден в каталоге');
+    // В каталоге есть одноимённая бесплатная карточка. Разрешаем только проверенную пару.
+    if (item.name === 'Profoto D1 500 Air' && item.price === 1500 && matches.length === 2 &&
+        matches.every(p => p.NAME === item.name && String(p.CATALOG_ID) === '15' && p.CURRENCY_ID === 'RUB') &&
+        matches.some(p => String(p.ID) === '583' && /^0(?:[.]0+)?$/.test(p.PRICE))) {
+      const paid = matches.find(p => String(p.ID) === '41' && Number(p.PRICE) === item.price);
+      if (paid) return paid;
+    }
     if (matches.length > 1) throw new Error(item.name + ' · несколько товаров в каталоге');
     const p = matches[0];
     if (!/^[1-9]\d*$/.test(p.ID)) throw new Error(item.name + ' · отсутствует код товара');
@@ -1603,10 +1610,11 @@
       }
       saved.push(item);
     }
+    return before;
   }
 
   function gearMessage(items) {
-    return ['Забронировали для вас оборудование:', ...items.map(i =>
+    return ['Забронировали для вас:', ...items.map(i =>
       '• ' + i.name + ' × ' + i.qty + ' — ' + gearMoney(i.qty * i.price)), '',
       'Итого: ' + gearMoney(items.reduce((sum,i) => sum + i.qty * i.price, 0))].join('\n');
   }
@@ -4214,12 +4222,16 @@
         submit.textContent = writing ? 'Оформляю…' : 'Добавить в бронирование';
         change.disabled = manual.disabled = close.disabled = writing;
       }
+      function conflictLabel(conflict) {
+        return !conflict || conflict.startsWith('Часть броней') ? conflict :
+          'В это время уже забронировано в других залах:\n' + conflict;
+      }
       function confirmItem(item, message, accept, cancel) {
         const box = el('div','warn');
         box.setAttribute('role','alert');
         const actions = el('div','bar');
-        actions.append(button('Подтвердить',accept,'primary small'),button('Отмена',cancel,'small'));
-        box.append(el('strong','',item.name),'\n' + message + '\nДобавить в бронирование?', actions);
+        actions.append(button('Да, добавить',accept,'primary small'),button('Отмена',cancel,'small'));
+        box.append(el('strong','',item.name),'\n' + message + '\nОборудования хватит? Всё равно добавить?', actions);
         warning.replaceChildren(box);
         draw();
         actions.lastChild.focus();
@@ -4242,7 +4254,7 @@
           if (!valid()) return;
           const existing = baseline.filter(p => equipmentKey(p.PRODUCT_NAME) === item.key).reduce((n,p) => n + Number(p.QUANTITY),0);
           const conflict = gearWarning(deal,item,snapshot);
-          const message = [existing && 'Уже в этой брони: ' + existing + ' шт.', conflict && 'На это время:\n' + conflict].filter(Boolean).join('\n');
+          const message = [existing && 'В этой брони уже добавлено: ' + existing + ' шт.', conflictLabel(conflict)].filter(Boolean).join('\n');
           const finish = yes => {
             if (yes) selected.set(item.key,{...item,qty:1,conflict});
             pending = null; warning.replaceChildren();
@@ -4294,7 +4306,7 @@
             if (conflict && conflict !== item.conflict) {
               pending = item;
               progress('Занятость изменилась');
-              confirmItem(item,conflict,()=>{ item.conflict = conflict; pending = null; warning.replaceChildren(); draw(); save(); },
+              confirmItem(item,conflictLabel(conflict),()=>{ item.conflict = conflict; pending = null; warning.replaceChildren(); draw(); save(); },
                 ()=>{ selected.delete(item.key); pending = null; warning.replaceChildren(); progress('Позиция убрана'); draw(); });
               return;
             }
@@ -4305,11 +4317,17 @@
             if (method === 'crm.item.productrow.add') { attempted = true; phase = 'write'; }
             return rest(method,params);
           };
-          await saveGear(deal,items,baseline,api,valid,text => progress(text,3),saved);
+          const finalRows = await saveGear(deal,items,baseline,api,valid,text => progress(text,3),saved);
           finished = true;
           dealCache.delete(deal.id);
           const success = el('div','stack'), actions = el('div','bar');
-          const preview = el('pre','',gearMessage(saved));
+          const preview = el('pre','',gearMessage(finalRows.map(row => {
+            const name = String(row.PRODUCT_NAME ?? '').trim(), qty = Number(row.QUANTITY), price = Number(row.PRICE);
+            if (!name || !Number.isFinite(qty) || qty <= 0 || !String(row.PRICE ?? '').trim() || !Number.isFinite(price))
+              throw new Error('Оборудование добавлено. Проверьте название, количество и цену в товарах брони.');
+            return { name, qty, price };
+          })));
+          preview.style.cssText = 'max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
           const copied = status('');
           const copy = button('Скопировать для клиента',async () => {
             try { await navigator.clipboard.writeText(preview.textContent); copied.textContent = 'Скопировано'; }

@@ -90,7 +90,7 @@ test('Линии · потерянный ответ проверяется чт�
   await f.run([first,second,free]);
   assert.deepEqual(f.writes,[2,3,4]);
   const msg=gearMessage(f.saved);
-  assert.match(msg,/^Забронировали для вас оборудование:\n• Aputure 600d Pro × 1 — 3\s500 ₽/);
+  assert.match(msg,/^Забронировали для вас:\n• Aputure 600d Pro × 1 — 3\s500 ₽/);
   assert.match(msg,/× 2 — 4\s000 ₽/); assert.match(msg,/× 1 — 0 ₽\n\nИтого: 7\s500 ₽$/);
 });
 test('Линии · изменения брони или чата останавливают запись',async()=>{
@@ -203,4 +203,15 @@ test('Вариации · не записываем при неоднознач�
     });
     assert.deepEqual(f.writes,[]);
   }
+});
+
+test('Profoto D1 — только известная платная карточка, новые дубли блокируют запись', async () => {
+  const item={...gearItems.find(i=>i.name==='Profoto D1 500 Air'),qty:1};
+  const pair=[product(item,583,{PRICE:'0.00000000'}),product(item,41)];
+  const f=fixture(pair,{catalogError:'rights'});
+  const rows=await f.run([item]);
+  assert.deepEqual(f.writes,[41]);
+  assert.equal(rows.length,2);
+  assert.equal(rows[1].PRICE,1500);
+  await assert.rejects(fixture([...pair,product(item,99)]).run([item]),/несколько товаров/);
 });
