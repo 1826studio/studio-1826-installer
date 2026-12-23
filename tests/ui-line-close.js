@@ -106,7 +106,7 @@ const playwright = require('playwright');
     assert.deepEqual(await page.evaluate(() => window.opened), ['chat11']);
     await page.evaluate(async () => {
       const service = new BX.OpenLines.v2.Provider.Service.SessionFinishService();
-      for (let i = 12; i <= 32; i++) {
+      for (let i = 12; i <= 511; i++) {
         const result = service.finishChat('chat' + i);
         window.done();
         await result;
@@ -116,10 +116,14 @@ const playwright = require('playwright');
     await undo.waitFor({ state:'detached', timeout:11500 });
     await recent.click();
     const entries = page.locator('.s1826-line-menu button');
-    assert.equal(await entries.count(), 20);
-    assert.match(await entries.first().innerText(), /Клиент chat32/);
+    assert.equal(await entries.count(), 51);
+    const more = page.getByText('Показать ещё', { exact:true });
+    for (let i = 1; i < 10; i++) await more.click();
+    assert.equal(await entries.count(), 500);
+    assert.equal(await more.count(), 0);
+    assert.match(await entries.first().innerText(), /Клиент chat511/);
     await entries.last().click();
-    assert.deepEqual(await page.evaluate(() => window.opened), ['chat11', 'chat13']);
+    assert.deepEqual(await page.evaluate(() => window.opened), ['chat11', 'chat12']);
     await page.evaluate(() => { window.uid = 8; document.body.append(document.createElement('div')); });
     await recent.click();
     await page.getByText('Пока нет закрытых диалогов').waitFor();
@@ -127,6 +131,6 @@ const playwright = require('playwright');
     await close.waitFor({ state:'detached' });
     assert.equal(await page.locator('textarea').inputValue(), 'Черновик');
     assert.deepEqual(errors, []);
-    console.log('PASS', engine, 'line close placement, two clicks, Escape, timeout, chat change, native control replacement, draft preserved, confirmed close, undo, expiry, recent 20 by operator');
+    console.log('PASS', engine, 'line close placement, two clicks, Escape, timeout, chat change, native control replacement, draft preserved, confirmed close, undo, expiry, recent 500 by operator');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -81,9 +81,10 @@ test('без подтверждения машины в списке ошибк�
 
 test('комментарий дополняется один раз, смена диалога и другая дата блокируют запись', async () => {
   const { commentPlan, appendComment } = require('../studio1826-passes.user.js');
-  const deal = { ID: '42', COMMENTS: 'Текст\nА123ВС777', UF_CRM_DATETIME_START: day + 'T10:00:00+03:00' };
+  const deal = { ID: '42', UF_CRM_1726582733243:'111', COMMENTS: 'Текст\nА123ВС777', UF_CRM_DATETIME_START: day + 'T10:00:00+03:00' };
   const labels = ['Иванов Иван · А123ВС 777', 'Петров Петр'];
   const preview = commentPlan(deal, '42', day, labels);
+  await assert.rejects(appendComment(async () => ({ ...deal, UF_CRM_1726582733243:'113' }), '42', day, labels, preview, () => true), /Павелецкой/);
   assert.equal(preview.after, 'Текст\nА123ВС777\nИванов Иван\nПетров Петр');
   assert.deepEqual(commentPlan({ ...deal, COMMENTS: preview.after }, '42', day, labels).lines, []);
   assert.throws(() => commentPlan(deal, '42', '2020-03-04', labels), /дата/);

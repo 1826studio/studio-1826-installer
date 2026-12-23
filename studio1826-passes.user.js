@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.22 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.25 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.22
+// @version      1.16.25
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.22';
+  const VERSION = '1.16.25';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -2361,11 +2361,16 @@
   const LINES_BUTTONS = '.bx-imol-textarea-buttons';
 
   // Открываем историю только в Линиях. Возврат не начинает сессию за оператора.
+  function lineKey(info, row) {
+    return info ? [info.uid, info.id, info.session].join('/') :
+      row.closest('[data-dialog-id]')?.dataset.dialogId || dialogKey() || '';
+  }
   function installLineHistory() {
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const core = () => page.BX?.Messenger?.v2?.Application?.Core;
     const service = () => page.BX?.OpenLines?.v2?.Provider?.Service?.SessionFinishService;
     const operator = () => Number(core()?.getUserId?.()) || 0;
+    const historyLimit = 500, pageSize = 50;
     const key = uid => 's1826.closedLines.' + uid;
     const valid = id => /^chat[1-9]\d*$/.test(id);
     const memory = new Map(), busy = new Set();
@@ -2373,7 +2378,7 @@
       if (memory.has(uid)) return memory.get(uid);
       try {
         return JSON.parse(localStorage.getItem(key(uid)) || '[]')
-          .filter(x => valid(x.id) && typeof x.name === 'string' && Number.isFinite(x.at)).slice(0, 20);
+          .filter(x => valid(x?.id) && typeof x.name === 'string' && Number.isFinite(x.at)).slice(0, historyLimit);
       } catch (_) { return []; }
     }
     function button(label, click) {
@@ -2407,15 +2412,24 @@
       if (menu.isConnected) return menu.remove();
       if (!user || user !== operator()) return;
       menu.replaceChildren();
-      for (const entry of read(user)) {
-        const item = button(entry.name, () => open(entry));
-        const time = document.createElement('small');
-        time.textContent = new Date(entry.at).toLocaleString('ru-RU', {
-          day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'
-        });
-        item.append(time);
-        menu.append(item);
+      const entries = read(user);
+      let offset = 0;
+      const more = button('Показать ещё', appendPage);
+      function appendPage() {
+        more.remove();
+        for (const entry of entries.slice(offset, offset + pageSize)) {
+          const item = button(entry.name, () => open(entry));
+          const time = document.createElement('small');
+          time.textContent = new Date(entry.at).toLocaleString('ru-RU', {
+            day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'
+          });
+          item.append(time);
+          menu.append(item);
+        }
+        offset += pageSize;
+        if (offset < entries.length) menu.append(more);
       }
+      appendPage();
       if (!menu.childElementCount) menu.textContent = 'Пока нет закрытых диалогов';
       const box = toggle.getBoundingClientRect();
       menu.style.top = box.bottom + 5 + 'px';
@@ -2432,7 +2446,7 @@
     function record(uid, id, name) {
       if (!uid || uid !== operator() || !valid(id)) return;
       const entry = { id, name: name || id, at: Date.now() };
-      const list = [entry, ...read(uid).filter(x => x.id !== id)].slice(0, 20);
+      const list = [entry, ...read(uid).filter(x => x.id !== id)].slice(0, historyLimit);
       try { localStorage.setItem(key(uid), JSON.stringify(list)); memory.delete(uid); }
       catch (_) { memory.set(uid, list); }
       menu.remove();
@@ -2466,18 +2480,58 @@
         id, session: session.id, name: chat.name, uid: operator(), own: getters['openLines/sessions/isOwner']?.(id)
       };
     }
+    // Подтверждаем только новый вопрос Битрикса от второго клика по нашему крестику.
+    function nativeFinish(current, info) {
+      const control = current.finish;
+      if (!current.key || (info && !info.own)) return control.click();
+      const selector = '.popup-window, [role="dialog"], [role="alertdialog"], .bx-im-dialog-confirm__container, .ui-message-box';
+      const existing = new Set(document.querySelectorAll(selector));
+      let stopped = false;
+      const url = location.href;
+      function stop() {
+        stopped = true;
+        observer.disconnect();
+        clearTimeout(timeout);
+        document.removeEventListener('pointerdown', stop, true);
+        document.removeEventListener('keydown', stop, true);
+      }
+      function check() {
+        if (stopped) return;
+        const dialogs = [...document.querySelectorAll(selector)].filter(el =>
+          !existing.has(el) && !existing.has(el.parentElement?.closest(selector)) &&
+          el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+        const roots = dialogs.filter(el => !dialogs.some(other => other !== el && other.contains(el)));
+        if (!roots.length) return;
+        stop();
+        if (roots.length !== 1 || location.href !== url || !control.isConnected || !current.send.isConnected) return;
+        const dialog = roots[0];
+        const text = el => el.textContent.replace(/\s+/g, ' ').trim();
+        if (!/^Завершить этот диалог\?\s*Да\s*Отмена$/.test(text(dialog))) return;
+        const actions = [...dialog.querySelectorAll('button, [role="button"], .ui-btn, .popup-window-button, a, .bx-im-button__container')]
+          .filter(el => el.getClientRects().length && !el.matches(':disabled, [aria-disabled=true]'));
+        if (actions.length !== 2 || text(actions[0]) !== 'Да' || text(actions[1]) !== 'Отмена') return;
+        let now;
+        try { now = active(); } catch (_) { return; }
+        if (!current.row.isConnected || (now && !now.own) || lineKey(now, current.row) !== current.key) return;
+        actions[0].click();
+      }
+      const observer = new MutationObserver(check);
+      const timeout = setTimeout(stop, 800);
+      document.addEventListener('pointerdown', stop, true);
+      document.addEventListener('keydown', stop, true);
+      observer.observe(document.body, { childList:true, subtree:true, attributes:true, attributeFilter:['class', 'style'] });
+      control.click();
+      check();
+    }
     async function finish(current) {
       let info;
       try { info = active(); } catch (_) { return notice('Не удалось проверить активный диалог.'); }
-      if (!info || !info.own || !info.uid || !service()) {
-        current.finish.click();
-        return;
-      }
-      if (current.key !== [info.uid, info.id, info.session].join('/') || busy.has(info.id)) return;
-      const scope = current.finish.closest('.bx-imol-content-default-openlines__container');
-      if (!scope || document.querySelectorAll('.bx-imol-content-default-openlines__container').length !== 1) {
-        current.finish.click();
-        return;
+      if (lineKey(info, current.row) !== current.key || busy.has(info?.id)) return;
+      const scopes = [...document.querySelectorAll('.bx-imol-content-default-openlines__container')]
+        .filter(el => el.getClientRects().length && !el.closest('[inert], [hidden], [aria-hidden=true]'));
+      if (scopes.length > 1) return current.finish.click();
+      if (!info?.own || !info.uid || !service() || !scopes[0]?.contains(current.finish)) {
+        return nativeFinish(current, info);
       }
       busy.add(info.id);
       const slow = setTimeout(() => notice('Жду подтверждения закрытия от Битрикса…'), 1200);
@@ -2535,7 +2589,7 @@
       if (controls.length !== 1 || controls[0].matches(':disabled, [aria-disabled=true], [aria-busy=true]')) return;
       let info;
       try { info = history.active(); } catch (_) { /* остаётся штатная кнопка */ }
-      return { send, finish: controls[0], key: info ? [info.uid, info.id, info.session].join('/') : dialogKey() || row.closest('[data-dialog-id]')?.dataset.dialogId || '' };
+      return { row, send, finish: controls[0], key: lineKey(info, row) };
     }
     function create(row, send) {
       const button = document.createElement('button');
@@ -3999,6 +4053,7 @@
   function commentPlan(deal, id, day, labels) {
     if (String(deal?.ID) !== id || !Object.hasOwn(deal, 'COMMENTS') ||
         (deal.COMMENTS != null && typeof deal.COMMENTS !== 'string')) throw new Error('Не удалось прочитать комментарий брони');
+    if (String(deal.UF_CRM_1726582733243) !== '111') throw new Error('Для пропусков нужна бронь на Павелецкой');
     if (bxDateTime(deal.UF_CRM_DATETIME_START)?.iso !== day || deal.STAGE_SEMANTIC_ID === 'F' ||
         /^(?:C\d+:)?(LOSE|APOLOGY)$/.test(deal.STAGE_ID)) throw new Error('Бронь отменена или дата не совпадает с пропусками');
     const before = deal.COMMENTS ?? '';
@@ -4086,21 +4141,21 @@
         return context.contact === null || (id && context.contact && id !== context.contact) ? null : id || context.contact;
       }).catch(() => null) : context.contact;
       try {
-        const [rows, id] = await Promise.all([dayRentals(day, valid, false), contact]);
+        const [rows, id] = await Promise.all([dayRentals(day, valid), contact]);
         if (!valid()) return;
         const linked = rows.filter(r => context.ids.includes(r.id));
         const matched = id ? rows.filter(r => r.contact === id) : [];
         const first = new Set([...matched, ...linked]);
         const unique = first.size === 1 && (id ? matched.length === 1 : id !== null && context.ids.length === 1);
         list.value = unique ? [...first][0].id : '';
-        note.textContent = !rows.length ? 'На эту дату нет активных броней.' :
+        note.textContent = !rows.length ? 'На Павелецкой нет активных броней на эту дату.' :
           unique ? (id ? 'Совпали контакт и дата.' : 'Совпали ссылка из чата и дата.') :
           first.size ? 'Проверьте брони в начале списка и выберите нужную.' :
           'Совпадений нет. Выберите бронь вручную.';
         for (const row of new Set([...first, ...rows])) {
           const card = document.createElement('button');
           card.type = 'button';
-          card.textContent = ['Аренда №' + row.id, row.time, row.group, row.branch,
+          card.textContent = ['Аренда №' + row.id, row.time, row.group,
             matched.includes(row) ? 'Контакт' : linked.includes(row) ? 'Из чата' : ''].filter(Boolean).join(' · ');
           card.setAttribute('aria-pressed', String(row.id === list.value));
           card.onclick = () => {
@@ -4165,9 +4220,9 @@
     return !!title?.getClientRects().length && /^Дворецкий\s*[-–—]\s*Открытая линия$/i.test(textOf(title));
   }
 
-  async function dayRentals(day, current, pavOnly = true) {
+  async function dayRentals(day, current) {
     const start = Date.parse(day + 'T00:00:00+03:00');
-    const filter = { ...(pavOnly ? { UF_CRM_1726582733243: '111' } : {}), '>=UF_CRM_DATETIME_START': new Date(start).toISOString(),
+    const filter = { UF_CRM_1726582733243: '111', '>=UF_CRM_DATETIME_START': new Date(start).toISOString(),
       '<UF_CRM_DATETIME_START': new Date(start + 86400000).toISOString() };
     const rows = new Map();
     for (let offset = 0; offset < 1000 && current(); offset += 50) {
@@ -4175,7 +4230,7 @@
         select: [...DEAL_SELECT, 'CONTACT_ID', 'STAGE_SEMANTIC_ID'] });
       if (!Array.isArray(page)) throw new Error('Не удалось получить расписание.');
       for (const deal of page) {
-        if (pavOnly && String(deal.UF_CRM_1726582733243) !== '111') continue;
+        if (String(deal.UF_CRM_1726582733243) !== '111') continue;
         const row = dealSummary(deal, day);
         row.contact = String(deal.CONTACT_ID || '');
         const hall = /зал\s*(\d{2,3})(?!\d)/i.exec(row.hall || row.title);

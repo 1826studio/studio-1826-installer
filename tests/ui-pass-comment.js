@@ -105,7 +105,7 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     await check.check();
     await target.locator('[aria-pressed=true]').waitFor();
     await ui.locator('.from').fill('2027-01-04');
-    await ui.getByText('На эту дату нет активных броней.').waitFor();
+    await ui.getByText('На Павелецкой нет активных броней на эту дату.').waitFor();
     assert.ok(await ui.locator('.start').isDisabled());
     assert.equal(posts.length, 1);
     await ui.locator('.from').fill('2027-01-03');
