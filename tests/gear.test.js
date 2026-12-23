@@ -18,7 +18,10 @@ function fixture(catalog,opts={}) {
   async function rest(method,p) {
     switch (method) {
       case 'crm.product.list': return catalog;
-      case 'catalog.catalog.list': return {catalogs:opts.offers?[{iblockId:16,productIblockId:15}]:[]};
+      case 'catalog.catalog.list':
+        if (opts.catalogError) throw Object.assign(new Error('Ошибка Битрикса'),{reason:opts.catalogError});
+        return {catalogs:opts.offers?[{iblockId:16,productIblockId:15}]:[]};
+      case 'crm.product.get': return opts.card || catalog.find(c=>Number(c.ID)===p.id);
       case 'catalog.product.offer.list': return {offers:opts.offers};
       case 'catalog.price.list': return {prices:opts.prices};
       case 'crm.deal.get': return opts.deal || raw;
@@ -97,6 +100,36 @@ test('Линии · изменения брони или чата останав
     await assert.rejects(f.run([first]),/измени/);
     assert.deepEqual(f.writes,[]);
   }
+});
+test('Линии · при отказе в доступе к списку каталогов сверяем явную цену с карточкой CRM',async()=>{
+  const item={...gearItems.find(i=>i.name==='Соты 90 см'),qty:1};
+  const card=product(item,521,{PRICE:'0.00000000'});
+  const f=fixture([card,product(first,45)],{catalogError:'rights'});
+  await f.run([item,first]);
+  assert.deepEqual(f.writes,[521,45]);
+  for (const change of [{PRICE:''},{PRICE:300},{CURRENCY_ID:'USD'},{NAME:'Соты 150 см'},{ID:99},
+    {ACTIVE:'N'},{CATALOG_ID:'16'},{TYPE:3}]) {
+    const bad=fixture([card],{catalogError:'rights',card:{...card,...change}});
+    await assert.rejects(bad.run([item]),e=>e.problems[0].catalogDenied && e.problems[0].method==='crm.product.get');
+    assert.deepEqual(bad.writes,[]);
+  }
+  for (const catalogError of ['limit','method','timeout']) {
+    const bad=fixture([card],{catalogError});
+    await assert.rejects(bad.run([item]),/Ошибка Битрикса/);
+    assert.deepEqual(bad.writes,[]);
+  }
+  const noPrice=fixture([{...card,PRICE:null}],{catalogError:'rights',card});
+  await assert.rejects(noPrice.run([item]),/цена не указана/);
+  assert.deepEqual(noPrice.writes,[]);
+});
+test('Линии · при разных кодах в брони и CRM без доступа к вариациям записи нет',async()=>{
+  const rows=[{...base[0],PRODUCT_NAME:free.name,PRODUCT_ID:302}];
+  const rest=async method=>{
+    if (method==='crm.product.list') return [product(free,301)];
+    if (method==='catalog.catalog.list') throw Object.assign(new Error(),{reason:'rights'});
+    assert.fail(method);
+  };
+  await assert.rejects(saveGear(deal,[free],rows,rest,ok,()=>{},[]),/другой код товара/);
 });
 test('Линии · ошибка цены после записи останавливает список и сообщает фактическую цену',async()=>{
   const f=fixture([product(first,1),product(second,2),product(third,3)],{bad:2});

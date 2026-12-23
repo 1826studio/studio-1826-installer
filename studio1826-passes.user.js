@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.26 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.27 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.26
+// @version      1.16.27
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.26';
+  const VERSION = '1.16.27';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1463,7 +1463,7 @@
   }
 
   // В карточке может быть указан головной товар, а в сделке сохраняется его вариация.
-  async function resolveGear(branch, item, product, blocks, rest, guard, trace) {
+  async function resolveGear(branch, item, product, blocks, rest, guard, trace, baseline) {
     const parentId = Number(product.ID), block = Number(product.CATALOG_ID);
     if (!Number.isSafeInteger(block) || block <= 0) throw new Error('Не указан каталог товара.');
     const read = async (method,params) => {
@@ -1472,15 +1472,39 @@
       return rest(method,params);
     };
     if (!blocks.has(block)) {
-      const { catalogs } = await read('catalog.catalog.list', {
-        select:['iblockId','productIblockId'], filter:{productIblockId:block}
-      });
-      if (!Array.isArray(catalogs) || catalogs.length > 1 || catalogs.some(c =>
-        Number(c.productIblockId) !== block || !/^[1-9]\d*$/.test(c.iblockId)))
-        throw new Error('Не удалось определить каталог вариаций.');
-      blocks.set(block,Number(catalogs[0]?.iblockId) || null);
+      try {
+        const { catalogs } = await read('catalog.catalog.list', {
+          select:['iblockId','productIblockId'], filter:{productIblockId:block}
+        });
+        if (!Array.isArray(catalogs) || catalogs.length > 1 || catalogs.some(c =>
+          Number(c.productIblockId) !== block || !/^[1-9]\d*$/.test(c.iblockId)))
+          throw new Error('Не удалось определить каталог вариаций.');
+        blocks.set(block,Number(catalogs[0]?.iblockId) || null);
+      } catch (e) {
+        if (e.reason !== 'rights') throw e;
+        blocks.set(block,'crm');
+      }
     }
     const iblockId = blocks.get(block);
+    // У оператора Линий может быть доступ к товарам CRM без списка инфоблоков.
+    // Сверяем отдельную карточку. Не подменяем известную вариацию головным товаром.
+    if (iblockId === 'crm') {
+      trace.catalogDenied = true;
+      const otherId = baseline.find(p => equipmentKey(p.PRODUCT_NAME) === item.key && Number(p.PRODUCT_ID) !== parentId);
+      if (otherId) {
+        trace.existingProductId = otherId.PRODUCT_ID;
+        throw new Error('В брони другой код товара. Нет доступа к проверке вариаций.');
+      }
+      pricedGear(item,product);
+      const card = await read('crm.product.get',{id:parentId});
+      trace.card = {id:card?.ID,catalog:card?.CATALOG_ID,name:card?.NAME,active:card?.ACTIVE,
+        price:card?.PRICE,currency:card?.CURRENCY_ID,type:card?.TYPE};
+      if (Number(card?.ID) !== parentId || Number(card.CATALOG_ID) !== block || card.NAME !== product.NAME ||
+          card.ACTIVE !== 'Y') throw new Error('Карточка товара не совпадает с результатом поиска.');
+      if (card.TYPE != null && ![1,7].includes(Number(card.TYPE)))
+        throw new Error('Нет доступа к проверке вариаций товара.');
+      return pricedGear(item,card);
+    }
     if (!iblockId) return pricedGear(item,product);
     trace.offerBlock = iblockId;
     const { offers } = await read('catalog.product.offer.list', {
@@ -1517,14 +1541,15 @@
       try {
         if (!catalog.has(term)) catalog.set(term, await gearCandidates(rest,term,guard));
         const product = gearProduct(deal.branchId,item,catalog.get(term));
-        products.push(await resolveGear(deal.branchId,item,product,blocks,rest,guard,trace));
+        products.push(await resolveGear(deal.branchId,item,product,blocks,rest,guard,trace,baseline));
       }
       catch (e) {
         guard();
         const candidates = (catalog.get(term) || []).map(p => ({ id:p.ID, catalog:p.CATALOG_ID, name:p.NAME, active:p.ACTIVE,
           price:p.PRICE, currency:p.CURRENCY_ID, measure:p.MEASURE }));
         problems.push({ name:item.name, key:item.key, qty:item.qty, expectedPrice:item.price, currency:'RUB', term,
-          ...trace, message:e.message, issue:e.issue, reason:e.reason, candidates });
+          ...trace, message:e.reason === 'rights' ? 'Нет доступа к проверке товара в Битриксе.' : e.message,
+          issue:e.issue, reason:e.reason, candidates });
       }
     }
     if (problems.length) throw Object.assign(new Error(problems.map(p =>

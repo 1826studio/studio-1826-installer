@@ -42,7 +42,8 @@ const mockHall = d => ({ ID:Number(d.ID), PRODUCT_ID:100, PRODUCT_NAME:d.UF_CRM_
           return gearItems.map((item,i)=>({ID:i+500, CATALOG_ID:15, NAME:item.name, ACTIVE:'Y',
             PRICE:mode==='price'?75:item.price,CURRENCY_ID:'RUB'})).filter(r=>r.NAME.includes(p.filter['%NAME']));
         }
-        case 'catalog.catalog.list': return {catalogs:[{iblockId:16,productIblockId:15}]};
+        case 'catalog.catalog.list': return mode==='limited'?{denied:true}:{catalogs:[{iblockId:16,productIblockId:15}]};
+        case 'crm.product.get': return {ID:String(p.id),CATALOG_ID:'15',NAME:'Соты 90 см',PRICE:'0.00000000',CURRENCY_ID:'RUB',ACTIVE:'Y'};
         case 'catalog.product.offer.list': return {offers:mode==='room'?
           [{id:901,name:'Отражатель',parentId:{value:p.filter.parentId},active:'Y'}]:[]};
         case 'catalog.price.list': return {prices:[{productId:901,price:0,currency:'RUB'}]};
@@ -58,7 +59,8 @@ const mockHall = d => ({ ID:Number(d.ID), PRODUCT_ID:100, PRODUCT_NAME:d.UF_CRM_
     });
     await page.goto('https://1826studio.bitrix24.ru/');
     await page.evaluate(()=>{
-      window.BX={rest:{callMethod:(m,p,cb)=>window.fixture(m,p).then(value=>cb({data:()=>value}))}};
+      window.BX={rest:{callMethod:(m,p,cb)=>window.fixture(m,p).then(value=>cb(value?.denied?
+        {error:()=>({error:'ACCESS_DENIED'})}:{data:()=>value}))}};
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{ window.copied=text; }}});
     });
     await page.addScriptTag({path:require.resolve('../studio1826.user.js')});
@@ -157,6 +159,16 @@ const mockHall = d => ({ ID:Number(d.ID), PRODUCT_ID:100, PRODUCT_NAME:d.UF_CRM_
     assert.match(await dialog.locator('pre').innerText(),/Отражатель × 1 — 0 ₽/);
     assert.deepEqual(writes.slice(2),[{ownerId:33,ownerType:'D',productId:901,price:0,quantity:1}]);
     assert.equal(products.reduce((sum,r)=>sum+r.PRICE*r.QUANTITY,0),400);
+    await close();
+    mode='limited'; products=[mockHall(a),{ID:99,PRODUCT_NAME:'Отражатель',PRODUCT_ID:901,PRICE:0,QUANTITY:1}];
+    await open(); await search.fill('отражатель'); await grid.getByText('Отражатель').click();
+    await dialog.getByText(/Уже в этой брони: 1 шт/).waitFor();
+    await click('Отмена'); await search.fill('Соты 90'); await grid.getByText('Соты 90 см').click();
+    await click(submit); await click('Скопировать для клиента');
+    assert.match(await dialog.locator('pre').innerText(),/Соты 90 см × 1 — 0 ₽/);
+    assert.equal(writes.length,4);
+    assert.equal(products.length,3);
+    assert.equal(products.at(-1).PRODUCT_NAME,'Соты 90 см');
     assert.deepEqual(errors,[]);
     console.log('PASS gear',browser.browserType().name(),browser.version());
   } finally {await browser.close();}
