@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v5.16.6 Studio 1826 — Расчёт администраторов и интерфейс
+// @name         v5.16.7 Studio 1826 — Расчёт администраторов и интерфейс
 // @namespace    studio1826
-// @version      5.16.6
+// @version      5.16.7
 // @description  Расчёт администраторов, копирование оборудования, информация по помещениям, тема и скрытие элементов Bitrix24 (в настройках)
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.meta.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826.user.js
@@ -14,7 +14,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '5.16.6';
+    const VERSION = '5.16.7';
 
     const WIDGET_ID = 'studio1826-widget-v3';
     const STYLE_ID = 'studio1826-style-v3';
@@ -10251,7 +10251,15 @@
         typeof location !== 'undefined';
 
     if (IS_BROWSER) {
-        if (location.hostname === '1826studio.bitrix24.ru') THEME.init();
+        if (location.hostname === '1826studio.bitrix24.ru') {
+            THEME.init();
+            // Линии могут открыться на любой странице портала. Передаём только прайс.
+            document.addEventListener('s1826-equipment-request', () => {
+                document.dispatchEvent(new CustomEvent('s1826-equipment-catalog', {
+                    detail: JSON.stringify({ version: VERSION, items: EQUIPMENT })
+                }));
+            });
+        }
 
         if (location.origin === MAIN_ORIGIN && window === window.top) initCalendarVisibility();
 

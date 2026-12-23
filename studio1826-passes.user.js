@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         v1.16.25 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.26 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.25
+// @version      1.16.26
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
 // @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
 // @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.25';
+  const VERSION = '1.16.26';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -997,7 +997,7 @@
     });
   }
 
-  async function checkEquipment(request, rest, current) {
+  async function equipmentBookings(request, rest, current) {
     const filter = { UF_CRM_1726582733243: request.branch,
       '<UF_CRM_DATETIME_START':new Date(request.end).toISOString(),
       '>UF_CRM_DATETIME_END':new Date(request.start).toISOString() };
@@ -1015,6 +1015,7 @@
         if (!(to > from) || !/^\d+$/.test(d.ID)) { partial = true; continue; }
         if (from >= request.end || to <= request.start) continue;
         const id = String(d.ID);
+        if (id === request.exclude) continue;
         bookings.set(id, { id, start:from, end:to, contact:String(d.CONTACT_ID || ''), products:[], fallback:hallFromProducts(d.UF_CRM_PRODUCTCONTROL) });
       }
       if (page.length < 50) break;
@@ -1037,6 +1038,13 @@
       else if (!halls.size && row.products.some(p => /^Грим[её]р/i.test(p.PRODUCT_NAME))) row.hall = 'Гримёрная';
       else { row.hall = 'Бронь №' + row.id; partial = true; }
     }
+    return { rows, partial };
+  }
+
+  async function checkEquipment(request, rest, current) {
+    const bookings = await equipmentBookings(request, rest, current);
+    if (!bookings) return null;
+    const { rows, partial } = bookings;
     const candidates = rows.filter(b => b.hall === request.hall && b.start <= request.start && b.end >= request.end);
     let match = null;
     if (request.ids.length === 1) match = candidates.find(b => b.id === request.ids[0]);
@@ -1223,8 +1231,363 @@
     for (const button of document.querySelectorAll('.' + COPY_CLASS + ', .s1826p-request, .s1826p-equipment')) if (!keep.has(button)) button.remove();
   }
 
+  const DEAL_SELECT = ['ID', 'TITLE', 'STAGE_ID', 'OPPORTUNITY', 'UF_CRM_DATETIME_START', 'UF_CRM_DATETIME_END',
+    'UF_CRM_ORDER_PLACE_LIST', 'UF_CRM_PRODUCTCONTROL', 'UF_CRM_CASH', 'UF_CRM_1726582733243', 'UF_CRM_HOUR_COUNT'];
+  // Оба userscript устанавливаются независимо. Снимок EQUIPMENT проверяется тестом.
+  const LINE_EQUIPMENT = [
+        ['Aputure 600d Pro',3500],['Aputure 300d II',2000],
+        ['Aputure Spotlight 36',1000],['Aputure Light Dome 150',800],
+        ['Aputure Light Dome 90',600],['Aputure Lantern 90',600],
+        ['Aputure F10 Fresnel',500],['18 Iris Leaf',200],
+        ['Aputure 1200d',5000],['Aputure Lantern 65',400],
+        ['Aputure 600c Pro II',4500],
+        ['Шторки Aputure Barndoors F10 для 600d',300],
+        ['Шторки Aputure Barndoors для 300d',200],
+        ['Aputure 1200x',6000],['Aputure Light Dome Mini 60',400],
+        ['Amaran 300c',1500],['Aputure 400x',2500],
+        ['Smallrig octabox 120',700],['Aputure X2 Fresnel',300],
+        ['Aputure CF7 Fresnel & Barn Doors (400x)',700],
+        ['Smallrig softbox 60x90',400],
+        ['Smallrig stripbox 30x120',400],['Aputure 700x',4000],
+        ['Aputure 10 Gobo Kit',0],['Aputure CF10 Fresnel & Barn Doors',800],
+        ['Aputure CF12 Fresnel & Barn Doors',2600],
+        ['ARRI 2000w',1000],['Profoto D1 500 Air',1500],
+        ['Profoto D2 500 Air TTL',1500],['Profoto D1 1000 Air',1500],
+        ['Profoto Air remote',400],['Profoto Air sync',200],
+        ['ARRI Junior 1000 PLUS',500],['ARRI 650 plus',400],
+        ['ACE 2000w',1000],['ACE Junior 1000',500],['KinoFlo 4x4Ft',1200],
+        ['Зонт - Umbrella 135см Deep silver',400],
+        ['Зонт - Umbrella 135см Deep white',400],
+        ['Зонт - Umbrella 165см Deep white',400],
+        ['Зонт - Umbrella 165см Deep silver',400],
+        ['Зонт - Umbrella 185см Deep silver',400],
+        ['Зонт - Umbrella 185см Просветный',400],
+        ['Profoto Narrowbeam',0],['Profoto Zoom 1',0],['Profoto Zoom 2',0],
+        ['Стрипбокс 30х120см - Profoto 1x4ft RF',0],
+        ['Стрипбокс 30х90см - Profoto 1x3ft RF',0],
+        ['Софтбокс 30х40см - Profoto 1x1,3ft RF',0],
+        ['Октобокс 120см - Profoto 4ft Octa',0],
+        ['Октобокс 90см - Profoto 3ft Octa',0],
+        ['Текстиль SDL Grid 1/2 122x122',200],
+        ['Текстиль SD15 Grid 1/4 122x122',200],
+        ['Текстиль Silk 122x122',200],
+        ['Флаг пенка silver & white 40x40 (100x100cm)',0],
+        ['Текстиль Grid Full (SD) 12x12',1000],
+        ['Текстиль Silk 12x12',1000],['Текстиль MBU 12x12',1000],
+        ['Текстиль MBU 8x8',700],['Текстиль Grid 1/2 (SDL) 8x8',700],
+        ['Frost-frame 6x6',1500],['T-frame set',500],
+        ['Frost-frame 122 set',600],['Cutter set',400],
+        ['Frost-frame 12x12',3000],['Текстиль Grid 1/2 6х6',500],
+        ['Текстиль Grid Full (SD) 8x8',700],['Текстиль Silk 8x8',700],
+        ['Текстиль Grid 1/2 (SDL) 12х12',1000],
+        ['Текстиль Grid 1/4 (SD14) 8x8',700],
+        ['Текстиль Silk 1/4 8x8',700],['Текстиль SD Full Grid 122x122',200],
+        ['Флаг тканевый Cutter 24x36 (60x90cm)',200],
+        ['Флаг тканевый Cutter 18x24 (45x60cm)',200],
+        ['Флаг тканевый Cutter 40x40 (100x100cm)',200],
+        ['Флаг тканевый Floppy 24x72 (60x180cm)',300],
+        ['Флаг тканевый Floppy 40x40 (100x100cm)',300],
+        ['Long Double Pin 5/8',50],['Baby Pin с резьбой 3/8 (12мм)',50],
+        ['Baby Pin с резьбой 1/4 (12мм)',50],
+        ['Baby Pin с резьбой 1/4 (7мм)',50],
+        ['Baby Pin с адаптером 1/4',50],['Адаптер 3/8 - 1/4',50],
+        ['Адаптер 5/8 - Винт 3/8',50],
+        ['Адаптер резьбовой 1/4 - 3/8',50],
+        ['Адаптер 1/4 - М10 - 3/8',50],
+        ['Kupo Runway Base Stand - Лягушка',200],['Avenger D600',400],
+        ['Avenger A5043',500],['Avenger D400 Jumbo Grip Head',200],
+        ['Avenger D420 Grip Head',200],['Frost-frame 8x8',2000],
+        ['Avenger C-Stand A2033L',300],['Avenger grip set',200],
+        ['Журавль',1000],['Фон холщовый длинный Красный',1700],
+        ['Фон холщовый длинный Зелёный',1700],
+        ['Фон холщовый короткий Тёмный',1200],
+        ['Фон холщовый короткий Бежевый',1200],
+        ['Фон холщовый короткий Желто-коричневый - Песочный',1200],
+        ['Фон холщовый короткий Темно-серый - Графитовый',1200],
+        ['Фон тканевый Белый - Мраморный',700],
+        ['Фон тканевый Зеленый - Изумрудный',700],
+        ['Фон тканевый Красный - Бархатный',700],
+        ['Avenger A5036cs',500],['Отпариватель',300],
+        ['Avenger Extension Arm',100],['Avenger Junior D650',500],
+        ['Manfrotto 272b',300],['Avenger C-Stand A2025L',300],
+        ['Manfrotto 1004BAC',200],['Manfrotto 007BU',200],
+        ['Штатив Manfrotto 546GB/501HDV',1000],
+        ['Штатив Manfrotto 190XPROB/496RC2',500],
+        ['Avenger grip head',100],['Manfrotto Super Clamp',100],
+        ['Matthellini Clamp',100],['Kupo 330M',500],['Kupo 300M',500],
+        ['Baby Drop Down Pin',100],['Kupo Kcp-150 C Clamp',200],
+        ['Страховочный трос 75 см',0],['Kupo Swivel Coupler',100],
+        ['Монитор Asus Pro Art Display',2500],
+        ['Телевизор LG 42" (42LA860V)',3500],['USB-C to USB-C',500],
+        /* 5.6.5 (Илья) */
+        ['Радиосистема HollyLand Lark M2',600],
+        ['Софтбокс 60х90см - Profoto 2x3ft RFI',0],
+        ['Соты 90 см',0],
+        ['USB Type-C to USB Type-C',500],
+        ['USB to Micro-USB',500],
+        ['HDMI to USB-C',500],
+        ['HDMI to HDMI',500],
+        ['USB Type-C to Micro-USB 3.0',500],
+        /* 5.11.1 (Илья) */
+        ['Монитор режиссерский TVLOGIC LVM-246 W 24',3500],
+        ['Софтбокс 90х120см - Profoto 3x4ft RF',0],
+        ['Beauty dish white',0],
+        ['Beauty dish silver',0],
+        ['Октобокс 150см - Profoto 5ft Octa',0],
+        ['Удлинитель-катушка 10 метров',200],
+        ['Kupo 186M Short Low Mighty Stand',300],
+        ['Frost-frame 122',200],
+        ['Октобокс 150см - Profoto 5ft Octa',0],
+        ['Kupo Swivel Coupler',100],
+        ['Удлинитель-катушка 30 метров',500],
+        ['Slap браслет',150],
+        ['Отражатель',0],
+        ['Frost-frame 60',200],
+        ['Reflector Aputure Storm LS 600D',500],
+        ['Видеосендер Сэт',2000],
+        ['Карта памяти SanDisk Extreme Pro 128Gb',6500],
+        ['Карта памяти SanDisk Extreme Pro 64Gb',4500],
+        ['Видео сендер HollyLand',1000]
+    ];
+  function gearCatalog(items) {
+    const unique = new Map();
+    for (const [name, price] of items) {
+      const key = equipmentKey(name);
+      if (!key || typeof name !== 'string' || !Number.isFinite(price) || price < 0)
+        throw new Error('В прайсе есть позиция без названия или цены.');
+      const prev = unique.get(key);
+      if (prev && (prev.price !== price || prev.name !== name)) {
+        throw Object.assign(new Error('Неоднозначная позиция в прайсе · ' + name),
+          { problems:[{ name, price, previous:prev }] });
+      }
+      unique.set(key, { key, name, price });
+    }
+    if (!unique.size) throw new Error('Прайс оборудования пуст.');
+    return [...unique.values()];
+  }
+  const gearItems = gearCatalog(LINE_EQUIPMENT);
+  function readGearCatalog() {
+    let data;
+    const receive = event => { data = event.detail; };
+    document.addEventListener('s1826-equipment-catalog', receive);
+    try { document.dispatchEvent(new CustomEvent('s1826-equipment-request')); }
+    finally { document.removeEventListener('s1826-equipment-catalog', receive); }
+    if (data === undefined) return { version:'5.16.7 (снимок)', items:gearItems };
+    const catalog = JSON.parse(data);
+    return { version:catalog.version, items:gearCatalog(catalog.items) };
+  }
+  const gearBranches = ['111', '113'];
+  const gearDay = ms => new Date(ms + 10800000).toISOString().slice(0, 10);
+  const gearTime = ms => new Date(ms + 10800000).toISOString().slice(11, 16);
+  const gearMoney = n => n.toLocaleString('ru-RU') + ' ₽';
+  function gearDeal(d) {
+    const branchId = String(d.UF_CRM_1726582733243);
+    const start = Date.parse(d.UF_CRM_DATETIME_START), end = Date.parse(d.UF_CRM_DATETIME_END);
+    const row = dealSummary(d, gearDay(Date.now()));
+    if (!gearBranches.includes(branchId) || !/^[1-9]\d*$/.test(row.id) || row.cancelled ||
+        d.STAGE_SEMANTIC_ID === 'F' || !(end > start)) return null;
+    return { ...row, branchId, start, end, contact:String(d.CONTACT_ID || ''), place:String(d.UF_CRM_ORDER_PLACE_LIST || ''),
+      hall:row.hall || row.title.match(/зал\s*\d+/i)?.[0] || '',
+      date:humanDate(gearDay(start)), time:gearTime(start) + '–' + gearTime(end) };
+  }
+
+  async function gearBookings(rest, current, { contact, day }) {
+    const start = day ? Date.parse(day + 'T00:00:00+03:00') : Date.now();
+    const filter = { '>UF_CRM_DATETIME_END':new Date(start).toISOString() };
+    if (day) filter['<UF_CRM_DATETIME_START'] = new Date(start + 86400000).toISOString();
+    if (contact) filter.CONTACT_ID = contact;
+    const rows = new Map();
+    for (let offset = 0; offset < 1000 && current(); offset += 50) {
+      const page = await rest('crm.deal.list', { filter, order:{ ID:'ASC' }, start:offset,
+        select:[...DEAL_SELECT, 'CONTACT_ID','STAGE_SEMANTIC_ID'] });
+      for (const deal of page) {
+        const row = gearDeal(deal);
+        if (!row || row.end <= start || (day && row.start >= start + 86400000) || (contact && String(contact) !== row.contact)) continue;
+        rows.set(row.id, row);
+      }
+      if (page.length < 50) return [...rows.values()].sort((a,b) => a.start - b.start);
+    }
+    throw new Error('Уточните дату брони.');
+  }
+
+  async function gearSnapshot(deal, rest, current) {
+    const rows = [];
+    let partial = false;
+    for (const branch of gearBranches) {
+      const result = await equipmentBookings({ branch, start:deal.start, end:deal.end, exclude:deal.id }, rest, current);
+      if (!current() || !result) throw new Error('Диалог изменился.');
+      partial ||= result.partial;
+      for (const row of result.rows) rows.push({ ...row, hall:DEAL_BRANCHES[branch] + ' · ' + row.hall });
+    }
+    return { rows, partial };
+  }
+  function gearWarning(deal, item, snapshot) {
+    const hall = (deal.hall || deal.displayHall || '').match(/^Зал\s*(\d+)\b/i)?.[1];
+    const usage = equipmentUsage({start:deal.start, end:deal.end, items:[item],
+      hall:hall && deal.branch + ' · Зал ' + hall}, snapshot.rows)[0];
+    return [...usage.halls, ...(snapshot.partial ? ['Часть броней не удалось проверить.'] : [])].join('\n');
+  }
+
+  async function gearCandidates(rest, term, guard) {
+    const products = [];
+    for (let start = 0; start < 1000; start += 50) {
+      guard();
+      const page = await rest('crm.product.list', { filter:{ '%NAME':term },
+        select:['ID','CATALOG_ID','NAME','PRICE','CURRENCY_ID','ACTIVE','MEASURE'], order:{ ID:'ASC' }, start });
+      if (!Array.isArray(page)) throw new Error('Не удалось прочитать каталог.');
+      products.push(...page);
+      if (page.length < 50) return products;
+    }
+    throw new Error('Слишком много совпадений в каталоге.');
+  }
+  function gearProduct(branch, item, results) {
+    const products = results.filter(p => p.ACTIVE === 'Y' && equipmentKey(p.NAME) === item.key);
+    const suffix = name => /\(([пс])\.?\)\s*$/i.exec(name)?.[1].toLowerCase();
+    const matches = products.filter(p => !suffix(p.NAME) || suffix(p.NAME) === (branch === '111' ? 'п' : 'с'));
+    if (!matches.length) throw new Error(item.name + ' · товар не найден в каталоге');
+    if (matches.length > 1) throw new Error(item.name + ' · несколько товаров в каталоге');
+    const p = matches[0];
+    if (!/^[1-9]\d*$/.test(p.ID)) throw new Error(item.name + ' · отсутствует код товара');
+    // Удаление пунктуации в поиске может превратить «1/2» в «12». Для записи это разные модели.
+    const model = value => String(value).toLowerCase().replace(/ё/g,'е').replace(/[х×]/g,'x')
+      .replace(/\s*\([пс]\.?\)\s*$/i,'').replace(/[\s–—-]+/g,'');
+    if (model(p.NAME) !== model(item.name)) throw new Error(item.name + ' · название в Битриксе отличается');
+    return p;
+  }
+  function pricedGear(item, p) {
+    if (p.CURRENCY_ID !== 'RUB' || !String(p.PRICE ?? '').trim() || Number(p.PRICE) !== item.price)
+      throw new Error(item.name + ' · в списке ' + gearMoney(item.price) + ', в Битриксе ' +
+        (!String(p.PRICE ?? '').trim() ? 'цена не указана' : p.CURRENCY_ID === 'RUB' && Number.isFinite(Number(p.PRICE))
+          ? gearMoney(Number(p.PRICE)) : p.PRICE + ' ' + (p.CURRENCY_ID || 'без валюты')));
+    return { ...item, productId:Number(p.ID) };
+  }
+
+  // В карточке может быть указан головной товар, а в сделке сохраняется его вариация.
+  async function resolveGear(branch, item, product, blocks, rest, guard, trace) {
+    const parentId = Number(product.ID), block = Number(product.CATALOG_ID);
+    if (!Number.isSafeInteger(block) || block <= 0) throw new Error('Не указан каталог товара.');
+    const read = async (method,params) => {
+      guard();
+      trace.method = method;
+      return rest(method,params);
+    };
+    if (!blocks.has(block)) {
+      const { catalogs } = await read('catalog.catalog.list', {
+        select:['iblockId','productIblockId'], filter:{productIblockId:block}
+      });
+      if (!Array.isArray(catalogs) || catalogs.length > 1 || catalogs.some(c =>
+        Number(c.productIblockId) !== block || !/^[1-9]\d*$/.test(c.iblockId)))
+        throw new Error('Не удалось определить каталог вариаций.');
+      blocks.set(block,Number(catalogs[0]?.iblockId) || null);
+    }
+    const iblockId = blocks.get(block);
+    if (!iblockId) return pricedGear(item,product);
+    trace.offerBlock = iblockId;
+    const { offers } = await read('catalog.product.offer.list', {
+      select:['id','iblockId','name','active','parentId'], filter:{iblockId,parentId}
+    });
+    if (!Array.isArray(offers)) throw new Error('Не удалось проверить вариации.');
+    if (!offers.length) return pricedGear(item,product);
+    trace.offers = offers.map(o=>({id:o.id,name:o.name,active:o.active,parentId:o.parentId?.value ?? o.parentId}));
+    const active = trace.offers.filter(o=>o.active === 'Y');
+    if (offers.length >= 50 || active.length !== 1 || Number(active[0].parentId) !== parentId)
+      throw new Error('Нет однозначной активной вариации.');
+    const offer = gearProduct(branch,item,[{ID:active[0].id, NAME:active[0].name, ACTIVE:'Y'}]);
+    const productId = Number(offer.ID);
+    const { prices } = await read('catalog.price.list', {
+      select:['id','productId','catalogGroupId','price','currency'], filter:{productId}
+    });
+    if (!Array.isArray(prices)) throw new Error('Не удалось проверить цену вариации.');
+    trace.prices = prices.map(({productId,catalogGroupId,price,currency})=>({productId,catalogGroupId,price,currency}));
+    if (prices.length !== 1 || Number(prices[0].productId) !== productId)
+      throw new Error(prices.length ? 'Неоднозначная цена вариации.' : 'У вариации не указана цена.');
+    if (String(product.PRICE ?? '').trim()) pricedGear(item,product);
+    return pricedGear(item,{ID:productId, PRICE:prices[0].price, CURRENCY_ID:prices[0].currency});
+  }
+
+  async function saveGear(deal, items, baseline, rest, current, progress, saved) {
+    const guard = () => { if (!current()) throw new Error('Диалог изменился.'); };
+    const products = [], problems = [], catalog = new Map(), blocks = new Map();
+    for (const item of items) {
+      guard();
+      if (!Number.isInteger(item.qty) || item.qty < 1) throw new Error('Проверьте количество.');
+      // Поиск по слову оставляет в отчёте похожие модели, выбор только по полному имени.
+      const term = item.name.match(/[а-яёa-z0-9]+/gi)?.sort((a,b) => b.length-a.length)[0] || item.name;
+      const trace = {method:'crm.product.list'};
+      try {
+        if (!catalog.has(term)) catalog.set(term, await gearCandidates(rest,term,guard));
+        const product = gearProduct(deal.branchId,item,catalog.get(term));
+        products.push(await resolveGear(deal.branchId,item,product,blocks,rest,guard,trace));
+      }
+      catch (e) {
+        guard();
+        const candidates = (catalog.get(term) || []).map(p => ({ id:p.ID, catalog:p.CATALOG_ID, name:p.NAME, active:p.ACTIVE,
+          price:p.PRICE, currency:p.CURRENCY_ID, measure:p.MEASURE }));
+        problems.push({ name:item.name, key:item.key, qty:item.qty, expectedPrice:item.price, currency:'RUB', term,
+          ...trace, message:e.message, issue:e.issue, reason:e.reason, candidates });
+      }
+    }
+    if (problems.length) throw Object.assign(new Error(problems.map(p =>
+      p.message.includes(p.name) ? p.message : p.name + ' · ' + p.message).join('\n')), { problems });
+    const id = deal.id;
+    guard();
+    const read = () => rest('crm.deal.productrows.get', { id });
+    let before = baseline;
+    for (const item of products) {
+      guard();
+      const fresh = await rest('crm.deal.get', { id });
+      const row = gearDeal(fresh);
+      if (!row || fresh.CURRENCY_ID !== 'RUB' || ['id','start','end','branchId','contact','hall','place'].some(k => row[k] !== deal[k]))
+        throw new Error('Бронь изменилась. Выберите её заново.');
+      if (!Array.isArray(before) || before.some(p => !p.ID) || JSON.stringify(await read()) !== JSON.stringify(before))
+        throw new Error('Состав брони изменился. Выберите её заново.');
+      guard();
+      progress('Добавляю · ' + (saved.length + 1) + ' из ' + products.length);
+      const fields = { ownerType:'D', ownerId:Number(id), productId:item.productId,
+        quantity:item.qty, price:item.price };
+      let reply, writeError, readError;
+      try { reply = await rest('crm.item.productrow.add', { fields }); } catch (e) { writeError = {issue:e.issue,reason:e.reason}; }
+      progress('Проверяю запись · ' + (saved.length + 1) + ' из ' + products.length);
+      const addedId = reply?.productRow?.id;
+      const previous = new Set(before.map(p => String(p.ID)));
+      let verified = false, observed = [];
+      for (const delay of [0, 700, 1600]) {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        const after = await read().catch(e => { readError = {issue:e.issue,reason:e.reason}; return null; });
+        if (!Array.isArray(after)) continue;
+        const added = after.filter(p => p.ID && !previous.has(String(p.ID)));
+        if (!added.length) continue;
+        observed = added.map(p => ({id:p.ID, productId:p.PRODUCT_ID, price:p.PRICE, quantity:p.QUANTITY,
+          discount:p.DISCOUNT_SUM, measure:p.MEASURE_CODE}));
+        const p = added[0];
+        verified = added.length === 1 && (!addedId || String(p.ID) === String(addedId)) &&
+          Number(p.PRODUCT_ID) === item.productId && Number(p.QUANTITY) === item.qty &&
+          !!String(p.PRICE ?? '').trim() && Number(p.PRICE) === item.price && after.length === before.length + 1 &&
+          before.every(old => after.some(r => String(r.ID) === String(old.ID) &&
+            ['PRODUCT_ID','PRICE','QUANTITY'].every(k => Number(old[k]) === Number(r[k]))));
+        before = after;
+        break;
+      }
+      if (!verified) {
+        const priceMismatch = observed.length === 1 && Number(observed[0].productId) === item.productId &&
+          Number(observed[0].price) !== item.price;
+        const reason = priceMismatch ? 'Цена после записи отличается от ' + gearMoney(item.price) :
+          writeError?.reason === 'rights' ? 'Недостаточно прав' : 'Запись не подтверждена';
+        throw Object.assign(new Error(reason + ' · ' + item.name + '. Проверьте бронь перед повтором.'),
+          { problems:[{ name:item.name, method:'crm.item.productrow.add', fields, addedId, writeError, readError, observed }] });
+      }
+      saved.push(item);
+    }
+  }
+
+  function gearMessage(items) {
+    return ['Забронировали для вас оборудование:', ...items.map(i =>
+      '• ' + i.name + ' × ' + i.qty + ' — ' + gearMoney(i.qty * i.price)), '',
+      'Итого: ' + gearMoney(items.reduce((sum,i) => sum + i.qty * i.price, 0))].join('\n');
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { equipmentRequest, equipmentUsage, checkEquipment, butlerRequest, matchButler, messagePassText, commentPlan, appendComment, confirmedCars, passCarDigits, buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
+    module.exports = { gearCatalog, gearItems, gearDeal, gearBookings, gearSnapshot, gearWarning, saveGear, gearMessage, equipmentRequest, equipmentUsage, checkEquipment, butlerRequest, matchButler, messagePassText, commentPlan, appendComment, confirmedCars, passCarDigits, buildDayPassCandidates, existingDayPass, reconcileDayPasses, parkingReconciliation, parkingDealMatches, addMissingParking, parkingStamp, parkingPlate, parkingTotals, parkingNumbers, parkingCharge, parkingReport, parseNames, cleanMessage, splitByPatronymics, properName, prefillText, isoDate, addDays, humanDate, periodText, parsePlate, plateIsSpecial, passLabel, splitLabel,
       apiPeriod, parseApiTime, dayBounds, guestCoversDay, matchingPasses, eventKind, parkedTime, formatDuration, guestsForRow, pageWorldCode, pickDoneMessage, donePool, placeDoneMessage, hallFromProducts, bxDateTime, dealSummary, dealLine, sortDeals, VERSION };
     return;
   }
@@ -3539,6 +3902,429 @@
     finally { wait.stop(); parkingBusy = false; if (!dialog.open) { skinObserver.disconnect(); dialog.remove(); } }
   }
 
+  const GEAR_CSS = `
+    .bx-im-textarea__bottom:has(.s1826p-gear) { height:auto!important; min-height:36px }
+    .bx-imol-textarea-buttons:has(.s1826p-gear) { flex-wrap:wrap; height:auto; row-gap:4px }
+    #s1826-gear { width:min(856px,94vw); max-width:none; max-height:92dvh; padding:0; border:0; border-radius:16px;
+      position:fixed; inset:0; margin:auto; overflow:auto; overscroll-behavior:contain; color-scheme:light;
+      color:#182336; background:white; box-shadow:0 20px 70px #11274433; font:14px/1.45 -apple-system,system-ui,sans-serif; }
+    #s1826-gear::backdrop { background:#12223c52; backdrop-filter:blur(3px) }
+    #s1826-gear * { box-sizing:border-box }
+    #s1826-gear :is(button,input,a) { border:1px solid #dfe5ec; border-radius:10px; padding:9px 12px; color:inherit;
+      background:white; font:inherit; min-width:0; text-decoration:none }
+    #s1826-gear :is(button,a) { cursor:pointer; font-weight:500; text-align:center }
+    #s1826-gear button:hover:not(:disabled),#s1826-gear a:hover { border-color:#3979dd; background:#f2f7ff; color:#1554b8 }
+    #s1826-gear button:disabled { opacity:.52; cursor:default }
+    #s1826-gear :focus-visible { outline:2px solid #4587ee; outline-offset:1px }
+    #s1826-gear .bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+    #s1826-gear .head { padding:15px 20px; font-size:18px; font-weight:650; border-bottom:1px solid #e6ebf0 }
+    #s1826-gear .small { padding:4px 9px; font-size:13px }
+    #s1826-gear .stack { display:flex; flex-direction:column; gap:12px; padding:18px 20px; min-width:0 }
+    #s1826-gear .columns { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr) }
+    #s1826-gear .side { background:#f4f7fa; border-left:1px solid #e6ebf0 }
+    #s1826-gear .scroll { max-height:46vh; overflow:auto; padding:3px; display:grid; gap:7px; align-content:start }
+    #s1826-gear .grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:max-content; height:clamp(195px,49vh,540px); max-height:none; overscroll-behavior:contain }
+    #s1826-gear .grid .card { display:flex; flex-direction:column; justify-content:space-between; min-height:69px; height:auto; gap:4px; white-space:normal }
+    #s1826-gear .grid .card[aria-pressed=true]:disabled { opacity:.9 }
+    #s1826-gear .grid .card small { font-weight:600 }
+    #s1826-gear .side { gap:9px }
+    #s1826-gear .side > strong { text-transform:uppercase; letter-spacing:.08em; color:#5f7086; font-size:11px }
+    #s1826-gear .side [role=status] { font-size:13px }
+    #s1826-gear .side .total { margin-top:auto; padding-top:12px; border-top:1px solid #8a9db33d }
+    #s1826-gear .side > .primary { min-height:44px }
+    #s1826-gear .steps { display:flex; gap:5px; font-size:12px }
+    #s1826-gear .steps span { flex:1; padding-top:5px; border-top:3px solid #b8c5d6 }
+    #s1826-gear .steps [aria-current] { border-color:#287bf0; font-weight:650 }
+    #s1826-gear .steps [data-done] { border-color:#239777 }
+    #s1826-gear .warn { overflow:auto; max-height:32vh }
+    #s1826-gear .warn .bar { position:sticky; bottom:0; background:inherit; padding-top:6px }
+    #s1826-gear .bar > strong { overflow-wrap:anywhere }
+    #s1826-gear :is(.cart,[role=status]):empty { display:none }
+    #s1826-gear .card { text-align:left; font-size:13px; overflow-wrap:anywhere; padding:10px 12px }
+    #s1826-gear small { display:block; font-size:12px; color:#586a81; margin-top:3px; font-variant-numeric:tabular-nums }
+    #s1826-gear .primary { background:#1264da; border-color:#1264da; color:white; font-weight:600 }
+    #s1826-gear .grid .card[aria-pressed=true] { border-color:#55ae94; background:#e4f6ef; color:#096248 }
+    #s1826-gear .grid .card[data-check] { background:#e7f0ff; color:#154caa; border-color:#91b7ef; opacity:1 }
+    #s1826-gear .card:is([data-check],[aria-pressed=true]) small { color:inherit }
+    #s1826-gear .warn,#s1826-gear .error,#s1826-gear pre { padding:12px; border-radius:12px; white-space:pre-wrap;
+      overflow-wrap:anywhere; background:#fff3dd; color:#804509; font:inherit; margin:0 }
+    #s1826-gear .warn .bar { margin-top:9px }
+    #s1826-gear .error { color:#b01828; background:#fff0f1; max-height:33vh; overflow:auto }
+    #s1826-gear .error button { display:block; margin-top:8px; border-color:#e4a0aa; font-weight:650; color:#b01828 }
+    #s1826-gear .cart { max-height:29vh; font-size:13px }
+    #s1826-gear .cart .bar { padding:4px 0 8px; border-bottom:1px solid #dde4ee }
+    #s1826-gear .total { font-size:17px; font-weight:650 }
+    #s1826-gear pre { background:#edf7f3; color:#154d40; user-select:text }
+    #s1826-gear[data-skin=dark] { color-scheme:dark; background:#22252a; color:#f8fafc }
+    #s1826-gear[data-skin=dark] :is(.head,.side,.cart .bar) { border-color:#414956 }
+    #s1826-gear[data-skin=dark] .side { background:#191c21 }
+    #s1826-gear[data-skin=dark] :is(small,.side > strong) { color:#b8c5d6 }
+    #s1826-gear[data-skin=dark] :is(button,input,a):where(:not(.primary,[aria-pressed=true],[data-check])) { background:#30353d; border-color:#495362 }
+    #s1826-gear[data-skin=dark] :is(button,a):hover:not(:disabled) { color:white; background:#275997 }
+    #s1826-gear[data-skin=dark] .warn { background:#47341e; color:#ffe0a6 }
+    #s1826-gear[data-skin=dark] .error { background:#471f28; color:#ffb1b8 }
+    #s1826-gear[data-skin=dark] .error button { color:#ffb1b8 }
+    #s1826-gear[data-skin=dark] pre { background:#183d34; color:#bcebd7 }
+    #s1826-gear[data-skin=dark] .grid .card[aria-pressed=true] { background:#163e34; color:#bcebd7 }
+    #s1826-gear[data-skin=dark] .grid .card[data-check] { background:#1b3c68; color:#d5e7ff }
+    #s1826-gear[data-skin=dark] .card:is([data-check],[aria-pressed=true]) small { color:inherit }
+    #s1826-gear [hidden] { display:none!important }
+    @media(max-width:680px) {
+      #s1826-gear .columns { grid-template-columns:1fr }
+      #s1826-gear .grid { max-height:27vh }
+      #s1826-gear .stack { padding:12px; gap:8px }
+      #s1826-gear .cart { max-height:17vh }
+    }`;
+
+  function gearChat(anchor) {
+    const root = anchor.closest('.bx-im-messenger__layout_content') || document;
+    const active = root.querySelector('.bx-imol-list-recent__item[aria-current=true][data-id]');
+    return anchor.closest('[data-dialog-id]')?.dataset.dialogId || active?.dataset.id || dialogKey();
+  }
+
+  function openGear(anchor, rest = bitrixRest) {
+    if (document.getElementById('s1826-gear')) return;
+    function el(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text != null) node.textContent = text;
+      return node;
+    }
+    function button(label, fn, cls) {
+      const b = el('button', cls, label);
+      b.type = 'button'; b.onclick = fn;
+      return b;
+    }
+    function input(type, label) {
+      const field = el('input');
+      field.type = type; field.placeholder = label; field.setAttribute('aria-label', label);
+      return field;
+    }
+    const panel = shield(el('dialog'));
+    panel.id = 's1826-gear';
+    panel.dataset.skin = document.getElementById('studio1826-widget-v3')?.dataset.skin || 'light';
+    panel.setAttribute('aria-label', 'Добавить оборудование');
+    const header = el('div', 'head bar', 'Добавить оборудование');
+    const close = button('Закрыть', () => panel.close(), 'small');
+    header.append(close);
+    const body = el('div');
+    panel.append(header, body);
+    document.body.append(panel);
+    const context = ordinaryContext(anchor), chatId = gearChat(anchor);
+    const current = () => panel.isConnected && panel.open && anchor.isConnected && gearChat(anchor) === chatId &&
+      ordinaryContext(anchor).identity === context.identity;
+    let writing = false, finished = false, generation = 0, priceList;
+    const watch = setInterval(() => { if (!writing && !finished && !current()) panel.close(); }, 500);
+    panel.oncancel = e => { if (writing) e.preventDefault(); };
+    panel.onclose = () => { clearInterval(watch); panel.remove(); };
+    panel.addEventListener('keydown', e => e.stopPropagation());
+    panel.showModal();
+    const status = text => {
+      const note = el('div', '', text);
+      note.setAttribute('role','status');
+      return note;
+    };
+    const openLink = deal => {
+      const link = el('a', '', 'Открыть бронирование');
+      link.href = '/crm/deal/details/' + deal.id + '/'; link.target = '_blank'; link.rel = 'noopener';
+      return link;
+    };
+    function failure(parent, error, details) {
+      const box = el('div','error','Ошибка · ' + error.message);
+      box.setAttribute('role','alert');
+      const report = JSON.stringify({ version:VERSION, catalog:priceList?.version, time:new Date().toISOString(), operation:'equipment',
+        ...details, message:error.message, issue:error.issue, reason:error.reason, problems:error.problems }, null, 2);
+      box.append(button('Скачать файл и отправить Илье', () => {
+        const a = el('a');
+        a.href = URL.createObjectURL(new Blob([report], { type:'application/json' }));
+        a.download = 'studio1826-equipment-' + Date.now() + '.json';
+        box.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      }));
+      parent.append(box);
+    }
+    const label = d => [d.date, d.time, d.hall || d.displayHall, d.branch].filter(Boolean).join(' · ');
+    function choose(auto) {
+      const token = ++generation;
+      const valid = () => token === generation && current();
+      const section = el('div','stack');
+      const filters = el('div','bar');
+      const date = input('date','Дата брони'), query = input('search','Зал или имя'), time = input('time','Время в зале');
+      date.value = gearDay(Date.now()); query.style.flex = '1 1 155px';
+      const note = status('Ищу брони по контакту…'), list = el('div','scroll');
+      filters.append(date, time, query, button('По контакту', () => choose(true),'small'));
+      filters.hidden = auto;
+      section.append(note, filters, list);
+      body.replaceChildren(section);
+      let rows = [], request = 0, loading = false;
+      function render() {
+        list.replaceChildren();
+        const stamp = time.value && Date.parse(date.value + 'T' + time.value + ':00+03:00');
+        const words = query.value.toLowerCase().replace(/ё/g,'е').trim().split(/\s+/);
+        const matches = rows.filter(d => (!time.value || (d.start <= stamp && stamp < d.end)) &&
+          words.every(word => [d.hall || d.displayHall,d.title,d.person,d.branch,d.id].join(' ').toLowerCase().replace(/ё/g,'е').includes(word)));
+        if (!matches.length) list.append(el('small','',loading ? 'Ищу брони…' : 'Брони не найдены. Попробуйте другую дату или уточните поиск.'));
+        for (const d of matches) {
+          const card = button(label(d), () => catalog(d), 'card');
+          card.append(el('small','',[d.person || d.title, '№' + d.id, d.stage].filter(Boolean).join(' · ')));
+          list.append(card);
+        }
+      }
+      async function manual() {
+        const n = ++request;
+        const live = () => valid() && n === request;
+        filters.hidden = false;
+        rows = []; list.replaceChildren(); loading = !!date.value;
+        note.textContent = 'Выберите дату и уточните зал, время или имя';
+        if (!date.value) return;
+        list.append(status('Загружаю расписание…'));
+        try {
+          const matches = await gearBookings(rest, live, {day:date.value});
+          if (!live()) return;
+          rows = matches;
+          render();
+          const ids = [...new Set(rows.map(r => r.contact).filter(id => /^[1-9]\d*$/.test(id)))];
+          for (let i=0; i<ids.length && live(); i+=50) {
+            const people = await rest('crm.contact.list',{filter:{ID:ids.slice(i,i+50)},select:['ID','NAME','LAST_NAME']});
+            if (!live()) return;
+            for (const p of people) for (const r of matches) if (r.contact === String(p.ID)) r.person = [p.NAME,p.LAST_NAME].filter(Boolean).join(' ');
+            render();
+          }
+          for (const r of matches) {
+            if (!live()) return;
+            if (r.hall) continue;
+            const products = await rest('crm.deal.productrows.get',{id:r.id});
+            if (!live()) return;
+            r.displayHall = products.find(p=>/^(зал\s*\d+|грим[её]р)/i.test(p.PRODUCT_NAME))?.PRODUCT_NAME;
+            if (r.displayHall) render();
+          }
+          if (live()) { loading = false; render(); }
+        } catch (e) { if (live()) { loading = false; render(); failure(list,e,{phase:'search'}); } }
+      }
+      date.onchange = manual; time.oninput = query.oninput = render;
+      if (!auto) return void manual();
+      (async () => {
+        const chat = /^chat(\d+)$/.exec(chatId);
+        const data = chat && await rest('imopenlines.dialog.get',{CHAT_ID:chat[1]}).catch(() => null);
+        const entities = [data?.entity_data_2,data?.entity_data_1].join(' ');
+        const ids = new Set([...entities.matchAll(/CONTACT\|([1-9]\d*)\b/g)].map(m=>m[1]));
+        if (context.contact) ids.add(context.contact);
+        const contact = context.contact !== null && ids.size === 1 ? [...ids][0] : null;
+        if (!valid()) return;
+        if (contact) rows = await gearBookings(rest,valid,{contact});
+        if (!valid()) return;
+        if (rows.length === 1) return catalog(rows[0]);
+        if (!rows.length) {
+          await manual();
+          if (valid() && request === 1) note.textContent = 'Совпадений по контакту нет. Выберите бронь по дате, залу, времени или имени.';
+          return;
+        }
+        note.textContent = 'У клиента несколько броней. Выберите нужную.';
+        render();
+        section.append(button('Найти другую бронь', () => choose(false)));
+      })().catch(e => {
+        if (!valid()) return;
+        note.textContent = 'Не удалось загрузить брони клиента';
+        failure(section,e,{phase:'contact'});
+        section.append(button('Найти по дате', () => choose(false)));
+      });
+    }
+    function catalog(deal) {
+      if (!current()) return;
+      const token = ++generation;
+      const valid = () => token === generation && current();
+      const top = el('div','stack'), summary = el('div','bar');
+      const info = el('strong','',label(deal));
+      info.append(el('small','',[deal.person || deal.title, '№' + deal.id, deal.stage].filter(Boolean).join(' · ')));
+      const change = button('Сменить бронь', () => choose(true),'small');
+      const manual = button('Поиск по дате', () => choose(false),'small');
+      summary.append(info, change, manual); top.append(summary);
+      const columns = el('div','columns'), left = el('div','stack'), side = el('div','stack side');
+      const search = input('search','Поиск оборудования'), grid = el('div','grid scroll');
+      const note = status('Выберите оборудование'), warning = el('div');
+      const cart = el('div','scroll cart'), total = el('div','bar total'), steps = el('div','steps');
+      steps.hidden = true;
+      for (const title of ['Занятость','Товары','Запись']) steps.append(el('span','',title));
+      const submit = button('Добавить в бронирование', save,'primary');
+      left.append(search,grid);
+      side.append(el('strong','','К добавлению'),steps,note,warning,cart,total,submit);
+      columns.append(left,side);
+      body.replaceChildren(top,columns);
+      const selected = new Map(), cards = new Map(), saved = [];
+      let snapshot, checkedAt = 0, pending, baseline;
+      const details = phase => ({phase, branch:deal.branchId, dealId:deal.id, start:deal.start, end:deal.end,
+        requested:[...selected.values()].map(({name,qty,price}) => ({name,qty,price})),
+        confirmed:saved.map(({name,qty,price,productId}) => ({name,qty,price,productId}))});
+      function draw() {
+        for (const [key,card] of cards) {
+          const chosen = selected.get(key);
+          card.setAttribute('aria-pressed',String(!!chosen));
+          card.toggleAttribute('data-check',pending?.key === key);
+          card.disabled = writing || !!pending;
+          card.lastChild.textContent = pending?.key === key ? (warning.childElementCount ? 'Подтвердите выбор' : 'Сверка…') :
+            (chosen ? '✓ ' + chosen.qty + ' шт. · ' : '') + card.dataset.price;
+        }
+        cart.replaceChildren();
+        let sum = 0, count = 0;
+        for (const item of selected.values()) {
+          const row = el('div','',item.name), controls = el('div','bar');
+          const adjust = delta => {
+            if (writing || pending) return;
+            item.qty += delta;
+            if (!item.qty) selected.delete(item.key);
+            warning.replaceChildren();
+            note.textContent = selected.size ? 'В списке · ещё не забронировано' : 'Выберите оборудование';
+            draw();
+          };
+          const minus = button('−',()=>adjust(-1),'small'), plus = button('+',()=>adjust(1),'small');
+          minus.setAttribute('aria-label','Уменьшить ' + item.name);
+          plus.setAttribute('aria-label','Увеличить ' + item.name);
+          minus.disabled = plus.disabled = writing || !!pending;
+          controls.append(minus, String(item.qty), plus, el('strong','',gearMoney(item.qty * item.price)));
+          row.append(controls); cart.append(row);
+          sum += item.price * item.qty; count += item.qty;
+        }
+        total.replaceChildren(el('span','',count + ' шт.'),el('span','',gearMoney(sum)));
+        submit.disabled = !count || writing || !!pending;
+        submit.textContent = writing ? 'Оформляю…' : 'Добавить в бронирование';
+        change.disabled = manual.disabled = close.disabled = writing;
+      }
+      function confirmItem(item, message, accept, cancel) {
+        const box = el('div','warn');
+        box.setAttribute('role','alert');
+        const actions = el('div','bar');
+        actions.append(button('Подтвердить',accept,'primary small'),button('Отмена',cancel,'small'));
+        box.append(el('strong','',item.name),'\n' + message + '\nДобавить в бронирование?', actions);
+        warning.replaceChildren(box);
+        draw();
+        actions.lastChild.focus();
+      }
+      async function pick(item) {
+        if (!valid() || pending || writing) return;
+        warning.replaceChildren(); steps.hidden = true;
+        if (selected.delete(item.key)) { note.textContent = 'Позиция убрана'; draw(); return; }
+        pending = item; draw();
+        note.textContent = 'Сверяю оба филиала…';
+        try {
+          if (!baseline) {
+            const products = await rest('crm.deal.productrows.get',{id:deal.id});
+            if (!Array.isArray(products)) throw new Error('Не удалось прочитать состав брони.');
+            baseline = products;
+          }
+          if (!snapshot || Date.now() - checkedAt > 30000) {
+            snapshot = await gearSnapshot(deal,rest,valid); checkedAt = Date.now();
+          }
+          if (!valid()) return;
+          const existing = baseline.filter(p => equipmentKey(p.PRODUCT_NAME) === item.key).reduce((n,p) => n + Number(p.QUANTITY),0);
+          const conflict = gearWarning(deal,item,snapshot);
+          const message = [existing && 'Уже в этой брони: ' + existing + ' шт.', conflict && 'На это время:\n' + conflict].filter(Boolean).join('\n');
+          const finish = yes => {
+            if (yes) selected.set(item.key,{...item,qty:1,conflict});
+            pending = null; warning.replaceChildren();
+            note.textContent = yes ? 'В списке · ещё не забронировано' : 'Позиция не добавлена';
+            draw();
+          };
+          if (!message) return finish(true);
+          note.textContent = 'Нужно подтверждение';
+          confirmItem(item,message,()=>finish(true),()=>finish(false));
+        } catch (e) {
+          if (!valid()) return;
+          pending = null; note.textContent = 'Сверка не завершена';
+          failure(warning,e,{...details('availability'), item:item.name}); draw();
+        }
+      }
+      for (const item of priceList.items) {
+        const card = button(item.name,()=>pick(item),'card');
+        card.dataset.price = gearMoney(item.price);
+        card.append(el('small')); cards.set(item.key,card); grid.append(card);
+      }
+      const empty = el('small','','Ничего не найдено'); empty.hidden = true; grid.append(empty);
+      search.oninput = () => {
+        const keys = search.value.trim().split(/\s+/).map(equipmentKey);
+        for (const [key,card] of cards) card.hidden = !keys.every(part => key.includes(part));
+        empty.hidden = [...cards.values()].some(card => !card.hidden);
+        grid.scrollTop = 0;
+      };
+      draw(); search.focus();
+      async function save() {
+        if (!valid() || writing || pending || !selected.size) return;
+        writing = true; draw(); warning.replaceChildren();
+        const items = [...selected.values()];
+        let phase = 'availability', attempted = false;
+        const progress = (text, step) => {
+          note.textContent = text;
+          steps.hidden = !step;
+          [...steps.children].forEach((span,i) => {
+            span.toggleAttribute('data-done',i + 1 < step);
+            if (i + 1 === step) span.setAttribute('aria-current','step');
+            else span.removeAttribute('aria-current');
+          });
+        };
+        async function commit() {
+          progress('Сверяю оба филиала…',1);
+          const fresh = await gearSnapshot(deal,rest,valid);
+          snapshot = fresh; checkedAt = Date.now();
+          for (const item of items) {
+            const conflict = gearWarning(deal,item,fresh);
+            if (conflict && conflict !== item.conflict) {
+              pending = item;
+              progress('Занятость изменилась');
+              confirmItem(item,conflict,()=>{ item.conflict = conflict; pending = null; warning.replaceChildren(); draw(); save(); },
+                ()=>{ selected.delete(item.key); pending = null; warning.replaceChildren(); progress('Позиция убрана'); draw(); });
+              return;
+            }
+          }
+          phase = 'catalog';
+          progress('Проверяю цены и бронь…',2);
+          const api = (method,params) => {
+            if (method === 'crm.item.productrow.add') { attempted = true; phase = 'write'; }
+            return rest(method,params);
+          };
+          await saveGear(deal,items,baseline,api,valid,text => progress(text,3),saved);
+          finished = true;
+          dealCache.delete(deal.id);
+          const success = el('div','stack'), actions = el('div','bar');
+          const preview = el('pre','',gearMessage(saved));
+          const copied = status('');
+          const copy = button('Скопировать для клиента',async () => {
+            try { await navigator.clipboard.writeText(preview.textContent); copied.textContent = 'Скопировано'; }
+            catch {
+              const range = document.createRange(), selection = window.getSelection();
+              range.selectNodeContents(preview);
+              selection.removeAllRanges(); selection.addRange(range);
+              copied.textContent = 'Скопируйте выделенный текст вручную';
+              try { if (document.execCommand('copy')) copied.textContent = 'Скопировано'; } catch { /* текст выделен */ }
+            }
+          },'primary');
+          actions.append(openLink(deal),copy);
+          success.append(el('strong','','✓ Оборудование добавлено'),actions,copied,preview);
+          change.remove(); manual.remove(); body.replaceChildren(top,success);
+          copy.focus();
+        }
+        try {
+          if (navigator.locks?.request) await navigator.locks.request('s1826-gear-' + deal.id,commit);
+          else await commit();
+        } catch (e) {
+          if (attempted) {
+            finished = true;
+            dealCache.delete(deal.id);
+            const result = el('div','stack');
+            result.append(status('Подтверждено позиций: ' + saved.length + ' из ' + items.length));
+            if (saved.length) result.append(el('pre','',saved.map(i=>i.name + ' × ' + i.qty).join('\n')));
+            failure(result,e,{...details(phase),attempted});
+            result.append(openLink(deal)); change.remove(); manual.remove(); body.replaceChildren(top,result);
+          } else {
+            progress('Ничего не добавлено');
+            failure(warning,e,{...details(phase),attempted});
+          }
+        } finally { writing = false; draw(); }
+      }
+    }
+    try { priceList = readGearCatalog(); }
+    catch (e) { failure(body,e,{phase:'priceList'}); return; }
+    choose(true);
+  }
+
   function bitrixMain() {
     window.addEventListener('s1826-parking-request', requestParking);
     window.addEventListener('message', event => {
@@ -3556,7 +4342,7 @@
       event.source.postMessage(JSON.stringify({ type: 'STUDIO1826_PARKING_ACK', id: request.id }), event.origin);
       requestParking({ detail: JSON.stringify(request) });
     });
-    addStyle(PARKING_BOARD_CSS + PARKING_BOARD_CSS.replaceAll('s1826-parking-board', 's1826-daily-passes') + PANEL_CSS + `
+    addStyle(GEAR_CSS + PARKING_BOARD_CSS + PARKING_BOARD_CSS.replaceAll('s1826-parking-board', 's1826-daily-passes') + PANEL_CSS + `
       .s1826-line-history, .s1826-line-menu button, .s1826-line-toast button {
         border:0; border-radius:14px; padding:6px 10px; font:500 13px/1.3 system-ui;
         cursor:pointer; color:#1667b2; background:#eaf4ff; white-space:nowrap;
@@ -3657,7 +4443,12 @@
         bookingsBtn.title = 'Бронирования на этом клиенте: даты, залы, суммы, стадии';
         bookingsBtn.textContent = '📅 Брони клиента';
         bookingsBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); const p = bookings(); if (p) p.openAt(bookingsBtn); });
-        wrap.append(icon, done, bookingsBtn);
+        const gear = document.createElement('button');
+        gear.type = 'button';
+        gear.className = 's1826p-btn s1826p-gear';
+        gear.textContent = 'Добавить оборудование';
+        gear.addEventListener('click', () => openGear(gear));
+        wrap.append(icon, done, bookingsBtn, gear);
         shield(wrap);
         row.appendChild(wrap);
       }
@@ -3852,8 +4643,6 @@
     });
   }
 
-  const DEAL_SELECT = ['ID', 'TITLE', 'STAGE_ID', 'OPPORTUNITY', 'UF_CRM_DATETIME_START', 'UF_CRM_DATETIME_END',
-    'UF_CRM_ORDER_PLACE_LIST', 'UF_CRM_PRODUCTCONTROL', 'UF_CRM_CASH', 'UF_CRM_1726582733243', 'UF_CRM_HOUR_COUNT'];
   const dealCache = new Map(); // id → { at, summary }
   const DEAL_TTL = 120000;
 

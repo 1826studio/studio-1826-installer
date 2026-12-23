@@ -39,4 +39,5 @@ jobs:
       - run: node tests/ui-pass-comment.js
       - run: node tests/ui-message-copy.js
       - run: node tests/ui-equipment.js
+      - run: node tests/ui-gear.js
       - run: node tests/ui-layout.js
