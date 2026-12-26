@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name         v1.16.29 Studio 1826 — Пропуска списком (Авангард)
+// @name         v1.16.32 Studio 1826 — Пропуска списком (Авангард)
 // @namespace    studio1826
-// @version      1.16.29
+// @version      1.16.32
 // @description  Кнопка «Оформить пропуск» в окне ввода открытых линий Bitrix24: список ФИО + дата → пропуска в Авангарде оформляются по очереди с проверкой; в Авангарде — кнопка «Пропуска списком» и часы машин за сегодня
-// @updateURL    https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
-// @downloadURL  https://raw.githubusercontent.com/zinovievilia/studio-1826-installer/main/studio1826-passes.user.js
+// @updateURL    https://raw.githubusercontent.com/1826studio/studio-1826-installer/main/studio1826-passes.user.js
+// @downloadURL  https://raw.githubusercontent.com/1826studio/studio-1826-installer/main/studio1826-passes.user.js
 // @match        https://1826studio.bitrix24.ru/*
 // @match        https://my.avanguard.pro/*
 // @run-at       document-start
@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.16.29';
+  const VERSION = '1.16.32';
   const DEFAULT_GUESTS_URL = 'https://my.avanguard.pro/account/354/guests';
 
   // ── Чистые функции (тесты: tests/passes.test.js) ───────────────────────────
@@ -1152,7 +1152,8 @@
     if (!button.isConnected) return;
     if (!copied) {
       const dialog = shield(document.createElement('dialog'));
-      dialog.innerHTML = '<p>Скопируйте выделенный текст вручную</p><textarea readonly rows="6"></textarea><form method="dialog"><button>Закрыть</button></form>';
+      dialog.innerHTML = '<p>Скопируйте выделенный текст вручную</p><textarea readonly rows="6"></textarea><button type="button">Закрыть</button>';
+      dialog.querySelector('button').onclick = () => dialog.close();
       dialog.querySelector('textarea').value = value;
       dialog.onclose = () => dialog.remove();
       document.body.append(dialog); dialog.showModal(); dialog.querySelector('textarea').select();
@@ -1202,7 +1203,7 @@
           cached.button?.remove();
           continue;
         }
-        if (cached.request && butlerChat(el)) {
+        if (cached.button && (cached.request ? butlerChat(el) : !butlerChat(el))) {
           if (!cached.pass) {
             const pass = cached.pass = shield(document.createElement('button'));
             pass.type = 'button';
@@ -1210,13 +1211,14 @@
             pass.textContent = '🎫 Оформить пропуск';
             pass.onclick = event => {
               event.preventDefault();
-              if (!butlerChat(el) || el.innerHTML !== raw) return;
-              const anchor = el.closest('.bx-im-content-chat__container').querySelector('.bx-imol-textarea-buttons .s1826p-btn');
+              if (!!cached.request !== !!butlerChat(el) || el.innerHTML !== raw) return;
+              const chat = el.closest('.bx-im-content-chat__container, .bx-imol-content-openlines, .bx-im-content-chat, [data-dialog-id]');
+              const anchor = chat?.querySelector('.bx-imol-textarea-buttons .s1826p-btn');
               if (!anchor) return;
               const ui = panel();
               if (!ui || ui.running) return;
               ui.panel.classList.remove('open');
-              ui.openAt(anchor, '', cached.request);
+              ui.openAt(anchor, cached.request ? '' : lineText(el), cached.request, true);
             };
           }
           keep.add(cached.pass);
@@ -1366,6 +1368,69 @@
     return [...unique.values()];
   }
   const gearItems = gearCatalog(LINE_EQUIPMENT);
+  const gearDefaults = {
+    "Aputure 600d Pro": 7,
+    "Aputure 300d II": 5,
+    "Aputure Spotlight 36": 3,
+    "Aputure Light Dome 150": 3,
+    "Aputure Light Dome 90": 3,
+    "Aputure Lantern 90": 10,
+    "Aputure F10 Fresnel": 2,
+    "18 Iris Leaf": 2,
+    "Aputure 1200d": 1,
+    "Aputure Lantern 65": 1,
+    "Aputure 600c Pro II": 1,
+    "Шторки Aputure Barndoors F10 для 600d": 2,
+    "Шторки Aputure Barndoors для 300d": 2,
+    "Aputure 1200x": 3,
+    "Aputure Light Dome Mini 60": 2,
+    "Amaran 300c": 4,
+    "Aputure 400x": 4,
+    "Smallrig octabox 120": 2,
+    "Aputure X2 Fresnel": 2,
+    "Aputure CF7 Fresnel & Barn Doors (400x)": 2,
+    "Smallrig softbox 60x90": 4,
+    "Smallrig stripbox 30x120": 4,
+    "Aputure 700x": 7,
+    "Aputure 10 Gobo Kit": 2,
+    "Aputure CF10 Fresnel & Barn Doors": 2,
+    "Стрипбокс 30х120см - Profoto 1x4ft RF": 4,
+    "Стрипбокс 30х90см - Profoto 1x3ft RF": 2,
+    "Октобокс 120см - Profoto 4ft Octa": 1,
+    "Октобокс 90см - Profoto 3ft Octa": 7,
+    "Софтбокс 60х90см - Profoto 2x3ft RFI": 1,
+    "Софтбокс 90х120см - Profoto 3x4ft RF": 1,
+    "Октобокс 150см - Profoto 5ft Octa": 3
+  };
+  const extraStock = {'Octa 140':4,'Soft 1x3':3,'Octa <4 >5':1};
+  function searchGear(name) {
+    const aliases = [
+      [/amaran/i,'амаран амараны амаранчик амаранчики амаран300с аморан амаранов'],
+      [/frost.frame/i,'фрост фросты фрострама фрострамы фрострам фрострамка фрострамки фростфрейм фростфрэйм фростфреймы рама рамы рамки рамка раму'],
+      [/^t.frame/i,'тфрейм тфрэйм тифрейм тифрэйм тфреймы тфрэймы трамка трама трамы рама рамы рамка'],
+      [/aputure/i,'апутур апучур апутюра апутюр апутуры'],
+      [/profoto/i,'профото профот про фото'],
+      [/light dome/i,'лайтдом лайтдоум домик купол'],
+      [/lantern/i,'лантерн фонарь шар шарик'],
+      [/spotlight/i,'спот спотлайт'],[/fresnel/i,'френель френели'],
+      [/smallrig/i,'смолриг смоллриг'],[/octa|октобокс/i,'окта октабокс октобокс'],
+      [/стрипбокс|stripbox/i,'стрип стрипы strip'],[/софтбокс|softbox/i,'софт софты soft']
+    ];
+    return [name,...aliases.filter(([re])=>re.test(name)).map(([,v])=>v)].flatMap(v=>v.split(' ').map(equipmentKey)).concat(equipmentKey(name)).join(' ');
+  }
+  function matchesGear(index,query) {
+    const words=query.trim().split(/\s+/).map(equipmentKey);
+    return words.every(w=>index.includes(w)) || index.includes(words.join(''));
+  }
+  function stockBalance(deal,item,snapshot,base,stock) {
+    const limit=stock[item.name];
+    if (!Number.isInteger(limit)) return null;
+    const used=equipmentUsage({start:deal.start,end:deal.end,items:[item]},snapshot.rows)[0].peak;
+    const existing=base.filter(r=>equipmentKey(r.PRODUCT_NAME)===item.key).reduce((n,r)=>n+Number(r.QUANTITY),0);
+    const left=limit-used-existing-(item.qty||1);
+    return {left,text:'На оба филиала: '+limit+' · занято: '+used+' · в брони: '+existing+
+      (left<0?' · не хватает: '+(-left):snapshot.partial?' · остаток не проверен':' · останется: '+left)};
+  }
   function readGearCatalog() {
     let data;
     const receive = event => { data = event.detail; };
@@ -1613,10 +1678,20 @@
     return before;
   }
 
+  function gearRowsMessage(rows) {
+    if (!Array.isArray(rows) || !rows.length) throw new Error('В брони пока нет товаров.');
+    return gearMessage(rows.map(row => {
+      const name = String(row.PRODUCT_NAME ?? '').trim(), qty = Number(row.QUANTITY), price = Number(row.PRICE);
+      if (!name || !Number.isFinite(qty) || qty <= 0 || !String(row.PRICE ?? '').trim() || !Number.isFinite(price))
+        throw new Error('Проверьте название, количество и цену в товарах брони.');
+      return { name, qty, price };
+    }));
+  }
+  const gearCents = (price, qty) => Math.round((Number(price) * Number(qty) + Number.EPSILON) * 100);
   function gearMessage(items) {
     return ['Забронировали для вас:', ...items.map(i =>
-      '• ' + i.name + ' × ' + i.qty + ' — ' + gearMoney(i.qty * i.price)), '',
-      'Итого: ' + gearMoney(items.reduce((sum,i) => sum + i.qty * i.price, 0))].join('\n');
+      '• ' + i.name + ' × ' + i.qty + ' — ' + gearMoney(gearCents(i.price,i.qty)/100)), '',
+      'Итого: ' + gearMoney(items.reduce((sum,i) => sum + gearCents(i.price,i.qty), 0)/100)].join('\n');
   }
 
   if (typeof module !== 'undefined' && module.exports) {
@@ -1628,11 +1703,28 @@
   // ── Хранилище Tampermonkey (и GM.* в других менеджерах) ─────────────────────
 
   const store = {
-    async get(key, fallback) {
+    async get(key, fallback, retried = false) {
       try {
-        if (typeof GM !== 'undefined' && GM.getValue) return await GM.getValue(key, fallback);
-        if (typeof GM_getValue !== 'undefined') return GM_getValue(key, fallback);
-      } catch (e) { /* нет доступа — ниже fallback */ }
+        const read = typeof GM !== 'undefined' && GM.getValue ? GM.getValue(key, fallback)
+          : typeof GM_getValue !== 'undefined' ? GM_getValue(key, fallback) : fallback;
+        if (!read || typeof read.then !== 'function') return read;
+        // Зависший getValue иначе останавливает сам цикл, который следит за тайм-аутом.
+        let timer;
+        try {
+          return await Promise.race([read, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Нет ответа хранилища')), 5000);
+          })]);
+        } finally { clearTimeout(timer); }
+      } catch (e) {
+        // Отказ хранилища нельзя считать отсутствием задания или команды остановки.
+        if (key === 'job' || /^(stop|active|result|write):/.test(key)) {
+          if (!retried) {
+            await sleep(200);
+            return store.get(key, fallback, true);
+          }
+          throw Object.assign(new Error('Нет доступа к данным задания. Проверьте пропуска перед повтором.'), { issue: 'storage' });
+        }
+      }
       return fallback;
     },
     async set(key, value) {
@@ -1692,7 +1784,8 @@
     box.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:13px';
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 's-textbtn s1826p-btn';
+    button.className = 's1826p-btn';
+    button.style.cssText = 'background:#b42318!important;color:#fff!important;-webkit-text-fill-color:#fff!important;border:1px solid #911c14!important;border-radius:8px;padding:8px 12px!important;height:auto!important;cursor:pointer;font:600 13px system-ui';
     button.textContent = 'Скачать диагностику';
     button.onclick = () => {
       const link = document.createElement('a');
@@ -1703,7 +1796,7 @@
       link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     };
-    if (trace?.recoveryReason && trace.operation !== 'products_write') {
+    if ((trace?.recoveryReason || code === 'start_timeout') && trace?.operation !== 'products_write') {
       const link = document.createElement('a');
       link.href = DEFAULT_GUESTS_URL;
       link.target = '_blank';
@@ -1903,7 +1996,7 @@
     };
 
     /** Открыть/закрыть над элементом (значок в окне ввода сообщения) */
-    ui.openAt = (anchor, selected = '', request = null) => {
+    ui.openAt = (anchor, selected = '', request = null, fromMessage = false) => {
       if (!ui.running) {
         if (ui.chat !== undefined && ui.chat !== dialogKey()) {
           ui.setBatch?.(null); panel.querySelector('.s1826-diagnostic')?.remove(); ui.area.value = ''; ui.status.replaceChildren(); ui.meter.hidden = true; ui.refresh();
@@ -1919,12 +2012,19 @@
         ui.setBatch(null);
         ui.status.replaceChildren();
         ui.openRequest(request);
+      } else if (fromMessage) {
+        // Под сообщением используем только его текст, даже если указано одно имя.
+        ui.area.value = selected;
+        ui.setBatch?.(null);
+        ui.status.replaceChildren();
+        ui.refresh();
+        if (!prefillText(selected, '')) ui.summary.textContent = 'Проверьте имя и допишите фамилию перед оформлением.';
       } else ui.prefill(selected);
       panel.classList.add('open');
       const r = anchor.getBoundingClientRect();
       const left = Math.max(8, Math.min(r.left, window.innerWidth - panel.offsetWidth - 8));
       Object.assign(panel.style, { left: `${left}px`, right: 'auto', top: 'auto',
-        bottom: `${Math.max(8, window.innerHeight - r.top + 8)}px` });
+        bottom: `${Math.max(8, Math.min(window.innerHeight - panel.offsetHeight - 8, window.innerHeight - r.top + 8))}px` });
       ui.area.focus();
     };
     /** Открыть/закрыть под кнопкой (кнопка «Пропуска списком» на странице Авангарда) */
@@ -2078,13 +2178,18 @@
     const attempts = JSON.stringify([...history, now]);
     writeSession('s1826-reloads', attempts);
     if (readSession('s1826-reloads') !== attempts) { avReloading = false; return false; }
-    const job = await store.get('job', null);
-    if (job && readSession(JOB_KEY) === job.id) {
-      const prev = await store.get(`result:${job.id}`, {});
-      if (!prev.done) await store.set(`result:${job.id}`, { ...prev, done: avWriteAttempted,
-        at: now, stage: 'Перезагружаю Авангард…',
-        ...(avWriteAttempted ? { verify: true, writeAttempted: true, issue: avIssue(reason),
-          error: 'Авангард обновляется. Оформление остановлено: проверьте список перед повтором, результат последней записи может быть неизвестен.' } : {}) });
+    try {
+      const job = await store.get('job', null);
+      if (job && readSession(JOB_KEY) === job.id) {
+        const prev = await store.get(`result:${job.id}`, {});
+        if (!prev.done) await store.set(`result:${job.id}`, { ...prev, done: avWriteAttempted,
+          at: now, stage: 'Перезагружаю Авангард…',
+          ...(avWriteAttempted ? { verify: true, writeAttempted: true, issue: avIssue(reason),
+            error: 'Авангард обновляется. Оформление остановлено: проверьте список перед повтором, результат последней записи может быть неизвестен.' } : {}) });
+      }
+    } catch (error) {
+      avReloading = false;
+      throw error;
     }
     // Даём окну Bitrix прочитать статус до обновления страницы.
     setTimeout(() => location.reload(), 1200);
@@ -2101,9 +2206,14 @@
     });
   }
 
-  async function api(path, { method = 'GET', body, retried = false } = {}) {
+  async function api(path, { method = 'GET', body, retried = false, background = false } = {}) {
+    // Ошибка фоновой колонки или проверки соединения не должна прерывать оформление.
+    const fail = reason => {
+      if (background) throw Object.assign(new Error(reason), { issue: avIssue(reason) });
+      return avConnectionFailure(reason);
+    };
     const token = accessToken();
-    if (!token) return avConnectionFailure('Нет действующей сессии Авангарда');
+    if (!token) return fail('Нет действующей сессии Авангарда');
     if (avReloading) throw new Error('Авангард обновляется');
     if (method !== 'GET') {
       avWriteAttempted = true;
@@ -2124,29 +2234,38 @@
       // При коротком обрыве повторяем только чтение, без перезагрузки вкладки.
       if (method === 'GET' && !retried && Date.now() - sentAt < 3000 && !avReloading) {
         await new Promise(resolve => setTimeout(resolve, 600));
-        return api(path, { retried: true });
+        return api(path, { retried: true, background });
       }
-      return avConnectionFailure('Авангард не отвечает');
+      return fail('Авангард не отвечает');
     }
-    if ([401, 419, 440].includes(res.status)) return avConnectionFailure('Сессия Авангарда устарела');
-    if (res.status >= 500) return avConnectionFailure(`Авангард ответил кодом ${res.status}`);
+    if ([401, 419, 440].includes(res.status)) return fail('Сессия Авангарда устарела');
+    if (method === 'GET' && !retried && [502, 503, 504].includes(res.status)) {
+      await new Promise(resolve => setTimeout(resolve, 750));
+      return api(path, { retried: true, background });
+    }
+    if (res.status >= 500) return fail(`Авангард ответил кодом ${res.status}`);
     let data = null;
     try { data = await res.json(); } catch (e) {
-      if (e.name === 'AbortError' || e.name === 'TimeoutError') return avConnectionFailure('Авангард не закончил передачу данных');
+      if (method === 'GET' && !retried && res.ok) {
+        await new Promise(resolve => setTimeout(resolve, 600));
+        return api(path, { retried: true, background });
+      }
+      if (method === 'GET' || e.name === 'AbortError' || e.name === 'TimeoutError') return fail('Авангард не закончил передачу данных');
     }
-    if (data && data.error && /сесси|session|token|unauthori|обновите страницу/i.test(String(data.errorDescription || data.error))) return avConnectionFailure('Авангард просит обновить сессию');
+    if (data && data.error && /сесси|session|token|unauthori|обновите страницу/i.test(String(data.errorDescription || data.error))) return fail('Авангард просит обновить сессию');
     if (data && data.error) throw new Error(`сайт ответил: ${data.errorDescription || 'ошибка'}`);
     if (!res.ok) throw new Error(`сайт ответил кодом ${res.status}`);
     return data;
   }
 
   /** Пропуска на день `iso` по фамилии (поиск сайта), со всего аккаунта. */
-  async function guestsOnDay(iso, search, pageSize = 500) {
+  async function guestsOnDay(iso, search, pageSize = 500, background = false) {
     const p = apiPeriod(iso);
     const q = new URLSearchParams({ accountId: accountId(), dateStart: p.dateStart, dateFinish: p.dateFinish,
       search, mine: 'false', onlyCars: 'false', showArchived: 'false', sort: '', pageIndex: '1', pageSize: String(pageSize) });
-    const data = await api(`guests?${q}`);
-    return (data && data.result) || [];
+    const data = await api(`guests?${q}`, { background });
+    if (!Array.isArray(data?.result)) throw new Error('Не получен список посетителей');
+    return data.result;
   }
 
   /** Связь с Авангардом: вход есть и список отвечает. null — всё хорошо, иначе текст ошибки. */
@@ -2229,6 +2348,21 @@
   const TAB_ALIVE_MS = 7000;
   const AV_TAB_ID = Math.random().toString(36).slice(2, 9);
 
+  // Повторно передаём только итог между вкладками. API сайта здесь не вызывается.
+  async function saveWorkerResult(job, result) {
+    if (avReloading) return;
+    const key = 'result:' + job.id;
+    if (!result.done || !job.confirmDelivery) return store.set(key, result);
+    for (const delay of [0, 200, 600]) {
+      if (delay) await sleep(delay);
+      try {
+        if (delay && (await store.get(key, {})).done) return;
+        await store.set(key, result);
+        if ((await store.get(key, {})).done) return;
+      } catch (error) { if (delay === 600) throw error; }
+    }
+  }
+
   /**
    * Уже открытая вкладка Авангарда сама берёт задание из Bitrix (target: 'existing') и оформляет в себе:
    * новая вкладка не открывается, закреплённые остаются на месте, вкладку не закрываем.
@@ -2248,7 +2382,7 @@
     avWriteAttempted = false;
     writeSession(JOB_KEY, job.id);
     const title = document.title;
-    const save = (r) => avReloading ? undefined : store.set(`result:${job.id}`, r);
+    const save = r => saveWorkerResult(job, r);
     try {
       await save({ done: false, started: true, results: {}, stage: 'Проверяю данные…' });
       if (job.kind === 'daily-passes') { await save({ done: true, ...await runDayPassJob(job, save) }); return; }
@@ -2288,7 +2422,7 @@
   async function avanguardMain(temporaryId) {
     // Запоминаем адрес страницы посетителей — Bitrix откроет именно его
     const rememberUrl = () => {
-      if (onGuestsPage()) store.set('guestsUrl', location.origin + location.pathname);
+      if (onGuestsPage()) store.set('guestsUrl', location.origin + location.pathname).catch(() => {});
     };
 
     // Вкладка, открытая из Bitrix с заданием
@@ -2304,13 +2438,13 @@
         return;
       }
       const resumed = job && job.taken && readSession(JOB_KEY) === job.id && !prev.done;
-      if (resumed && readSession('s1826-write-started') === job.id) {
+      if (resumed && (readSession('s1826-write-started') === job.id || await store.get('write:' + job.id, false))) {
         await store.set(`result:${job.id}`, { ...prev, done: true, verify: true, writeAttempted: true, error: 'Вкладка обновилась после отправки. Проверьте пропуска. Повторной отправки не было.' });
         if (job.target === 'new' && temporaryId === job.id) closeTemporary(temporaryId);
       } else if (job && !prev.done && Date.now() - job.createdAt < 120000 && ((!job.taken && job.target !== 'existing' && (job.id === temporaryId || fresh)) || resumed)) {
         const save = async result => {
           if (avReloading) return;
-          await store.set(`result:${job.id}`, result);
+          await saveWorkerResult(job, result);
           // Не все менеджеры возвращают Bitrix объект вкладки с методом close().
           // Сам факт получения свежего задания не доказывает, что вкладку создал скрипт.
           if (result.done && job.target === 'new' && temporaryId === job.id && onGuestsPage()) {
@@ -2376,7 +2510,7 @@
     sync();
     setInterval(sync, 1000);
     startParkingColumn();
-    const beat = () => { if (onGuestsPage() && accessToken()) store.set('av-alive', { id: AV_TAB_ID, version: VERSION, protocol: AV_PROTOCOL, t: Date.now() }); };
+    const beat = () => { if (onGuestsPage() && accessToken()) store.set('av-alive', { id: AV_TAB_ID, version: VERSION, protocol: AV_PROTOCOL, t: Date.now() }).catch(() => {}); };
     beat();
     setInterval(beat, 2000);
     let polling = false;
@@ -2396,7 +2530,7 @@
       if (probing || existingBusy || avReloading || !onGuestsPage() || !navigator.onLine ||
           document.querySelector('dialog[open], [role="dialog"], .s1826p.open, textarea:focus, input:focus, [contenteditable=true]:focus')) return;
       probing = true;
-      try { await guestsOnDay(isoDate(new Date()), '', 1); } catch (e) { /* API ограничивает перезагрузки */ }
+      try { await guestsOnDay(isoDate(new Date()), '', 1, true); } catch (e) { /* API ограничивает перезагрузки */ }
       finally { probing = false; }
     }, 30000);
   }
@@ -2473,9 +2607,10 @@
       const byGuest = new Map();
       for (let page = 1, pages = 1; page <= pages && page <= 10; page++) {
         const q = new URLSearchParams({ subjectAccountId: accountId(), entityType: 'guest', pageIndex: String(page), pageSize: '500', ...p });
-        const data = await api(`log/access?${q}`);
-        pages = (data && data.paginator && data.paginator.totalPages) || 1;
-        for (const ev of (data && data.result) || []) {
+        const data = await api(`log/access?${q}`, { background: true });
+        pages = checkedPageCount(data, page, pages);
+        if (pages > 10) throw new Error('Журнал слишком большой для колонки «Сегодня»');
+        for (const ev of data.result) {
           const id = ev.entity && ev.entity.id;
           if (id == null) continue;
           if (!byGuest.has(String(id))) byGuest.set(String(id), []);
@@ -2542,7 +2677,7 @@
     // Тот же запрос не чаще раза в 30 с: строки без пропуска в ответе (чужая разметка) не должны гонять сайт по кругу
     if (screenFetch.key === key && Date.now() - screenFetch.at < 30000) return [];
     screenFetch = { key, at: Date.now() };
-    const data = await api(`guests?${q}`);
+    const data = await api(`guests?${q}`, { background: true });
     return (data && data.result) || [];
   }
 
@@ -3063,16 +3198,38 @@
 
   async function waitForPassLease(job, notify) {
     if (await freshPassLease(job)) return false;
-    await notify('Жду связь с Битриксом. Вернитесь во вкладку Битрикса…');
-    const deadline = Date.now() + 12000;
-    while (Date.now() < deadline) {
-      await sleep(500);
-      if (await freshPassLease(job)) return true;
+    const message = 'Жду связь с Битриксом. Вернитесь во вкладку Битрикса…';
+    await notify(message);
+    // В Safari в этот момент открыта именно вкладка Авангарда.
+    const note = typeof document !== 'undefined' && document.body ? document.createElement('div') : null;
+    if (note) {
+      note.setAttribute('role', 'status');
+      note.style.cssText = 'position:fixed;top:16px;left:16px;right:16px;z-index:2147483647;padding:16px;border-radius:12px;background:#173b69;color:white;font:16px system-ui';
+      note.textContent = message;
+      document.body.append(note);
     }
+    try {
+      const deadline = Date.now() + 25000;
+      while (Date.now() < deadline) {
+        await sleep(500);
+        if (await freshPassLease(job)) return true;
+      }
+    } finally { note?.remove(); }
     throw new Error('Нет связи с Битриксом. Откройте сверку заново.');
   }
 
   async function runDayPassJob(job, save, localStop = null) {
+    // Пока API занят, статус может не меняться. Сигнал не заменяет результат
+    // и никогда не продлевает право записи, которое выдаёт только Битрикс.
+    let pulse;
+    if (!localStop && job.confirmDelivery && job.action === 'create') {
+      pulse = setInterval(() => store.set('pulse:' + job.id, Date.now()).catch(() => {}), 5000);
+    }
+    try { return await processDayPassJob(job, save, localStop); }
+    finally { if (pulse) clearInterval(pulse); }
+  }
+
+  async function processDayPassJob(job, save, localStop) {
     let firstRead = true, latest = null;
     const loading = stage => save({ ...latest, done: false, stage, at: Date.now() });
     const list = async day => {
@@ -3105,12 +3262,18 @@
       if (!await freshPassLease(job)) {
         throw new Error('Оформление остановлено. Откройте сверку заново.');
       }
+      // Отдельная метка переживает потерю промежуточного статуса и reload.
+      // Она означает начало попытки, а не подтверждение от сервера.
+      if (job.confirmDelivery) {
+        await store.set('write:' + job.id, true);
+        if (!await freshPassLease(job)) throw new Error('Потеряна связь с Битриксом. Проверьте список.');
+      }
       const result = await api('guests', { method: 'POST', body });
       return result && result.result;
     };
     if (!Array.isArray(job.labels) || job.labels.length > 500) throw new Error('Некорректный список пропусков');
     if (!onGuestsPage()) throw new Error('Откройте посетителей нужного аккаунта Авангарда');
-    const resumed = !localStop && safari && job.target === 'new' ? () => waitForPassLease(job, loading) : undefined;
+    const resumed = !localStop && job.action === 'create' ? () => waitForPassLease(job, loading) : undefined;
     const run = () => reconcileDayPasses({ labels: job.labels, day: job.from, create: job.action === 'create' }, { list, create, resumed, wait: sleep, stopped: localStop || (() => store.get(`stop:${job.id}`, false)) },
       (results, current = '') => job.action !== 'create' && results.length % 25 ? undefined : save(latest = { done: false, results, at: Date.now(), stage: `${current || 'Проверка завершена'}. Готово ${results.length} из ${job.labels.length}; оформлено ${results.filter(r => r.status === 'created').length}` }));
     if (job.verifyOnly) {
@@ -3218,7 +3381,7 @@
     const started = Date.now();
     const trace = diagnostics.get(dialog);
     trace.phase = payload.verifyOnly ? 'verify' : 'connect';
-    const job = { ...payload, protocol: AV_PROTOCOL, id: payload.kind + '-' + started.toString(36) + Math.random().toString(36).slice(2, 7), createdAt: started, target: 'existing' };
+    const job = { ...payload, confirmDelivery: true, protocol: AV_PROTOCOL, id: payload.kind + '-' + started.toString(36) + Math.random().toString(36).slice(2, 7), createdAt: started, target: 'existing' };
     const foreground = safari && (job.action === 'create' || job.verifyOnly);
     if (foreground) { job.target = 'new'; job.requireMarker = true; }
     const alive = foreground ? null : await store.get('av-alive', null);
@@ -3229,11 +3392,16 @@
     if (recent) {
       trace.peerVersion = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(alive.version) ? String(alive.version) : null;
       trace.peerProtocol = Number.isSafeInteger(alive.protocol) ? alive.protocol : null;
-      if (!compatiblePeer(alive)) {
+      // 1.16.3 игнорирует target=new с requireMarker. Старую вкладку не трогаем.
+      if (alive.version === '1.16.3' && alive.protocol === undefined && job.kind === 'daily-passes') {
+        job.target = 'new';
+        job.requireMarker = true;
+        trace.tab = 'temporary';
+      } else if (!compatiblePeer(alive)) {
         throw Object.assign(new Error('Обновите страницу «Посетители» в Авангарде и повторите попытку.'), { issue: 'incompatible' });
       }
     }
-    progress(foreground ? 'Открываю Авангард…' : 'Подключаюсь к Авангарду…');
+    progress(job.target === 'new' ? 'Открываю Авангард…' : 'Подключаюсь к Авангарду…');
     trace.phase = 'reserve';
     const run = () => waitForJob(job, progress, dialog, trace, fallback);
     // У чтения владельцем служит вкладка Битрикса, даже если «Посетители»
@@ -3283,7 +3451,7 @@
     const key = `result:${job.id}`;
     const lease = `active:${job.id}`;
     const existingOnly = safari && job.kind === 'parking';
-    const foreground = job.target === 'new';
+    const direct = job.target === 'new';
     trace.phase = 'waiting';
     const stop = job.action === 'create' ? document.createElement('button') : null;
     if (stop) {
@@ -3301,11 +3469,11 @@
     let resumeGrace = false;
     let closedAt = 0, lastUpdate = 0, lastChange = started, lastStage = '', opened = false, tab, finished = false, beat = 0, warned = false;
     try {
-      if (foreground) {
+      if (direct) {
         beat = Date.now();
         await store.set(lease, beat);
         const url = `${DEFAULT_GUESTS_URL}#s1826-job=${job.id}`;
-        tab = await openBackgroundTab(url, true);
+        tab = await openBackgroundTab(url, safari);
         opened = true;
       }
       while (Date.now() - started < 20 * 60000) {
@@ -3353,27 +3521,32 @@
           if (!manualLink?.isConnected) avHint = showAvanguardHint(dialog, tab);
         }
         // Safari может закрыть окно раньше, чем менеджер передаст последний ответ.
-        if (foreground && tab?.closed && !closedAt) closedAt = now;
+        if (tab?.closed && !closedAt) closedAt = now;
         // Если таймеры самого Битрикса были заморожены, не останавливаем
         // активную вкладку сразу при пробуждении. Сначала возобновляем сигнал.
-        if (safari && foreground && job.action === 'create' && !closedAt && !resumeGrace &&
+        if (!closedAt && !resumeGrace &&
             lastStage && now - lastChange > 30000 && now - beat > 2 * JOB_BEAT_MS) {
           resumeGrace = true;
           lastChange = now - 20000; // даём ещё 10 с на ответ, только один раз
           progress('Возобновляю связь с Авангардом…', result);
         }
-        if ((closedAt && now - closedAt > 1500) || now - lastChange > (lastStage ? 30000 : 20000)) {
+        let idleLimit = lastStage ? 30000 : opened && !existingOnly ? 45000 : 20000;
+        if (!closedAt && lastStage && job.action === 'create' && now - lastChange > idleLimit) {
+          const pulse = await store.get('pulse:' + job.id, 0);
+          if (pulse >= started && now >= pulse && now - pulse < 12000) idleLimit = 60000;
+        }
+        if ((closedAt && now - closedAt > 1500) || now - lastChange > idleLimit) {
           if (job.action === 'create' && (lastStage || (await store.get('job', null))?.taken)) {
             await store.set(`stop:${job.id}`, true);
             throw Object.assign(new Error('Авангард перестал отвечать'), {
               verify: Array.isArray(result.results) ? result.results : [],
               recoveryReason: closedAt ? 'tab_closed' : 'response_timeout',
-              writeAttempted: Array.isArray(result.results) && result.results.some(r => r.status === 'created') ? true : null
+              writeAttempted: (Array.isArray(result.results) && result.results.some(r => r.status === 'created')) || await store.get('write:' + job.id, false) ? true : null
             });
           }
           throw Object.assign(new Error(lastStage
             ? 'Связь прервалась. Проверьте вход в Авангард.'
-            : 'Откройте «Посетители» в Авангарде и повторите попытку.'),
+            : 'Авангард не подтвердил запуск. Откройте «Посетителей», проверьте вход и снова запустите сверку.'),
           { issue: lastStage ? 'response_timeout' : 'start_timeout' });
         }
         if (now - beat >= JOB_BEAT_MS) { await store.set(lease, now); beat = now; }
@@ -3395,7 +3568,7 @@
           if (!pending.taken) {
             trace.tab = 'temporary';
             progress('Открываю Авангард…');
-            await store.set('job', { ...job, target: 'new', createdAt: now });
+            await store.set('job', { ...job, target: 'new', requireMarker: true, createdAt: now });
             tab = await openBackgroundTab(`${DEFAULT_GUESTS_URL}#s1826-job=${job.id}`);
           }
           opened = true;
@@ -3406,8 +3579,11 @@
     } finally {
       manualLink?.remove(); avHint?.remove();
       stop?.remove();
-      await store.set(lease, 0);
-      if (!finished) await store.set(key, { done: true, error: 'Сверка остановлена' });
+      try {
+        await store.set(lease, 0);
+        if (!finished && !(await store.get(key, {})).done)
+          await store.set(key, { done: true, error: 'Сверка остановлена' });
+      } catch { /* Не маскируем исходную ошибку и не оставляем временное окно. */ }
       try { if (typeof tab?.close === 'function') Promise.resolve(tab.close()).catch(() => {}); }
       catch { /* Временная вкладка также закрывается сама после сохранения результата. */ }
     }
@@ -3581,14 +3757,24 @@
     finally { wait.stop(); busy = false; if (!dialog.open) { dialog.remove(); dailyPassBusy = false; } }
   }
 
+  function checkedPageCount(data, page, previous) {
+    if (!Array.isArray(data?.result) || data.error) throw new Error('Не удалось получить полный список из Авангарда');
+    const total = data.paginator?.totalPages;
+    if (total === undefined && page === 1) return 1;
+    const count = typeof total === 'number' ? total : typeof total === 'string' && /^\d+$/.test(total) ? Number(total) : NaN;
+    if (count === 0 && !data.result.length && page === 1) return 1;
+    if (!Number.isSafeInteger(count) || count < page || (page > 1 && count !== previous))
+      throw new Error('Число страниц Авангарда изменилось или некорректно. Повторите сверку.');
+    return count;
+  }
+
   async function parkingPages(path, params, reportPage = null) {
     const rows = [];
     for (let page = 1, pages = 1; page <= pages; page++) {
       if (page > 100) throw new Error('Слишком много страниц: расчёт остановлен, чтобы не выдать неполный итог');
       if (reportPage) await reportPage(page, pages);
       const data = await api(`${path}?${new URLSearchParams({ ...params, pageIndex: String(page), pageSize: '500' })}`);
-      if (!data || !Array.isArray(data.result) || data.error) throw new Error('Не удалось получить полный список из Авангарда');
-      pages = Number(data.paginator && data.paginator.totalPages) || 1;
+      pages = checkedPageCount(data, page, pages);
       rows.push(...data.result);
     }
     return rows;
@@ -4039,7 +4225,55 @@
     panel.setAttribute('aria-label', 'Добавить оборудование');
     const header = el('div', 'head bar', 'Добавить оборудование');
     const close = button('Закрыть', () => panel.close(), 'small');
-    header.append(close);
+    let stock={...gearDefaults,...extraStock}, refreshStock=()=>{};
+    const stockKey='gear-stock-v1';
+    const settings=button('⚙ Количество',editStock,'small');
+    settings.title='Настроить общий запас оборудования на два филиала';
+    header.append(el('small','',VERSION),settings,close);
+    function editStock() {
+      if (writing || settings.disabled) return;
+      const view=el('div','stack'), fields=new Map(), list=el('div','scroll'), actions=el('div','bar');
+      const filter=input('search','Найти в списке'), msg=status('Пустое поле — количество неизвестно. Изменения сохраняются в этом браузере.');
+      const names=[...priceList.items.map(i=>i.name),...Object.keys(extraStock)];
+      names.sort((a,b)=>Number(stock[b]!=null)-Number(stock[a]!=null) || a.localeCompare(b,'ru',{numeric:true}));
+      for (const name of new Set(names)) {
+        const label=el('label','bar'), field=input('number',name);
+        label.style.cssText='padding:6px;border-bottom:1px solid #8798ab35';
+        field.min='0'; field.step='1'; field.style.width='86px'; field.placeholder='—';
+        field.value=stock[name]??'';
+        label.append(el('span','',name+(name in extraStock?' · вне прайса':'')),field);
+        fields.set(name,field); list.append(label);
+      }
+      filter.oninput=()=>{ for(const [name,field] of fields)
+        field.parentElement.style.display=matchesGear(searchGear(name),filter.value)?'flex':'none'; };
+      const read=()=> {
+        const result={};
+        for(const [name,field] of fields) {
+          if (!field.checkValidity() || (field.value && !Number.isSafeInteger(field.valueAsNumber))) {
+            filter.value='';filter.oninput();field.focus();msg.textContent='Укажите целое число от нуля · '+name;return;
+          }
+          result[name]=field.value===''?null:field.valueAsNumber;
+        }
+        return result;
+      };
+      const back=()=>{view.remove();body.hidden=false;settings.disabled=false;refreshStock();};
+      const save=button('Сохранить',async()=>{
+        const values=read(); if(!values)return;
+        try {
+          await store.set(stockKey,values);
+          if (JSON.stringify(await store.get(stockKey,null))!==JSON.stringify(values)) throw Error();
+          stock=values;back();
+        } catch { msg.textContent='Не удалось сохранить. Проверьте доступ к хранилищу скрипта.'; }
+      },'primary');
+      actions.append(button('Назад',back),button('Скопировать весь список',async()=>{
+        const values=read();if(!values)return;
+        const text=['Оборудование на оба филиала\tКоличество',...Object.entries(values).map(([name,n])=>name+'\t'+(n??''))].join('\n');
+        try { await navigator.clipboard.writeText(text); msg.textContent='Скопировано позиций: '+fields.size; }
+        catch { const area=el('textarea');area.value=text;view.append(area);area.select();msg.textContent='Скопируйте выделенный список.'; }
+      }),save);
+      view.append(el('strong','','Общий запас · Павелецкая и Серпуховская'),msg,filter,list,actions);
+      settings.disabled=true;body.hidden=true;panel.append(view);filter.focus();
+    }
     const body = el('div');
     panel.append(header, body);
     document.body.append(panel);
@@ -4078,6 +4312,8 @@
     }
     const label = d => [d.date, d.time, d.hall || d.displayHall, d.branch].filter(Boolean).join(' · ');
     function choose(auto) {
+      refreshStock=()=>{};
+      settings.disabled=body.hidden;
       const token = ++generation;
       const valid = () => token === generation && current();
       const section = el('div','stack');
@@ -4188,6 +4424,7 @@
       const details = phase => ({phase, branch:deal.branchId, dealId:deal.id, start:deal.start, end:deal.end,
         requested:[...selected.values()].map(({name,qty,price}) => ({name,qty,price})),
         confirmed:saved.map(({name,qty,price,productId}) => ({name,qty,price,productId}))});
+      refreshStock=draw;
       function draw() {
         for (const [key,card] of cards) {
           const chosen = selected.get(key);
@@ -4195,7 +4432,7 @@
           card.toggleAttribute('data-check',pending?.key === key);
           card.disabled = writing || !!pending;
           card.lastChild.textContent = pending?.key === key ? (warning.childElementCount ? 'Подтвердите выбор' : 'Сверка…') :
-            (chosen ? '✓ ' + chosen.qty + ' шт. · ' : '') + card.dataset.price;
+            (chosen ? '✓ ' + chosen.qty + ' шт. · ' : '') + card.dataset.price + (Number.isInteger(stock[card.dataset.name]) ? ' · всего '+stock[card.dataset.name] : '');
         }
         cart.replaceChildren();
         let sum = 0, count = 0;
@@ -4203,7 +4440,19 @@
           const row = el('div','',item.name), controls = el('div','bar');
           const adjust = delta => {
             if (writing || pending) return;
+            if (delta>0) {
+              const balance=stockBalance(deal,{...item,qty:item.qty+1},snapshot,baseline,stock);
+              if (balance?.left<0) {
+                pending=item;
+                const end=yes=>{
+                  if (yes) {item.qty++;item.approved=balance.left;}
+                  pending=null;warning.replaceChildren();draw();
+                };
+                confirmItem(item,balance.text,()=>end(true),()=>end(false));return;
+              }
+            }
             item.qty += delta;
+            if (delta<0 && item.approved!=null) item.approved=Math.min(0,item.approved-delta);
             if (!item.qty) selected.delete(item.key);
             warning.replaceChildren();
             note.textContent = selected.size ? 'В списке · ещё не забронировано' : 'Выберите оборудование';
@@ -4214,13 +4463,17 @@
           plus.setAttribute('aria-label','Увеличить ' + item.name);
           minus.disabled = plus.disabled = writing || !!pending;
           controls.append(minus, String(item.qty), plus, el('strong','',gearMoney(item.qty * item.price)));
-          row.append(controls); cart.append(row);
+          row.append(controls);
+          const balance=stockBalance(deal,item,snapshot,baseline,stock);
+          if (balance) row.append(el('small',balance.left<0?'warn':'',balance.text));
+          cart.append(row);
           sum += item.price * item.qty; count += item.qty;
         }
         total.replaceChildren(el('span','',count + ' шт.'),el('span','',gearMoney(sum)));
         submit.disabled = !count || writing || !!pending;
         submit.textContent = writing ? 'Оформляю…' : 'Добавить в бронирование';
         change.disabled = manual.disabled = close.disabled = writing;
+        if (!body.hidden) settings.disabled=writing || !!pending;
       }
       function conflictLabel(conflict) {
         return !conflict || conflict.startsWith('Часть броней') ? conflict :
@@ -4254,9 +4507,10 @@
           if (!valid()) return;
           const existing = baseline.filter(p => equipmentKey(p.PRODUCT_NAME) === item.key).reduce((n,p) => n + Number(p.QUANTITY),0);
           const conflict = gearWarning(deal,item,snapshot);
-          const message = [existing && 'В этой брони уже добавлено: ' + existing + ' шт.', conflictLabel(conflict)].filter(Boolean).join('\n');
+          const balance=stockBalance(deal,item,snapshot,baseline,stock);
+          const message = [existing && 'В этой брони уже добавлено: ' + existing + ' шт.', conflictLabel(conflict),balance && (existing || conflict || balance.left<0) && balance.text].filter(Boolean).join('\n');
           const finish = yes => {
-            if (yes) selected.set(item.key,{...item,qty:1,conflict});
+            if (yes) selected.set(item.key,{...item,qty:1,conflict,approved:balance?.left<0?balance.left:null});
             pending = null; warning.replaceChildren();
             note.textContent = yes ? 'В списке · ещё не забронировано' : 'Позиция не добавлена';
             draw();
@@ -4272,13 +4526,12 @@
       }
       for (const item of priceList.items) {
         const card = button(item.name,()=>pick(item),'card');
-        card.dataset.price = gearMoney(item.price);
+        card.dataset.price = gearMoney(item.price); card.dataset.name=item.name; card.dataset.search=searchGear(item.name);
         card.append(el('small')); cards.set(item.key,card); grid.append(card);
       }
       const empty = el('small','','Ничего не найдено'); empty.hidden = true; grid.append(empty);
       search.oninput = () => {
-        const keys = search.value.trim().split(/\s+/).map(equipmentKey);
-        for (const [key,card] of cards) card.hidden = !keys.every(part => key.includes(part));
+        for (const card of cards.values()) card.hidden = !matchesGear(card.dataset.search,search.value);
         empty.hidden = [...cards.values()].some(card => !card.hidden);
         grid.scrollTop = 0;
       };
@@ -4303,10 +4556,11 @@
           snapshot = fresh; checkedAt = Date.now();
           for (const item of items) {
             const conflict = gearWarning(deal,item,fresh);
-            if (conflict && conflict !== item.conflict) {
+            const balance=stockBalance(deal,item,fresh,baseline,stock);
+            if ((conflict && conflict !== item.conflict) || (balance?.left<0 && balance.left!==item.approved)) {
               pending = item;
               progress('Занятость изменилась');
-              confirmItem(item,conflictLabel(conflict),()=>{ item.conflict = conflict; pending = null; warning.replaceChildren(); draw(); save(); },
+              confirmItem(item,[conflictLabel(conflict),balance?.text].filter(Boolean).join('\n'),()=>{ item.approved=balance?.left; item.conflict = conflict; pending = null; warning.replaceChildren(); draw(); save(); },
                 ()=>{ selected.delete(item.key); pending = null; warning.replaceChildren(); progress('Позиция убрана'); draw(); });
               return;
             }
@@ -4321,12 +4575,7 @@
           finished = true;
           dealCache.delete(deal.id);
           const success = el('div','stack'), actions = el('div','bar');
-          const preview = el('pre','',gearMessage(finalRows.map(row => {
-            const name = String(row.PRODUCT_NAME ?? '').trim(), qty = Number(row.QUANTITY), price = Number(row.PRICE);
-            if (!name || !Number.isFinite(qty) || qty <= 0 || !String(row.PRICE ?? '').trim() || !Number.isFinite(price))
-              throw new Error('Оборудование добавлено. Проверьте название, количество и цену в товарах брони.');
-            return { name, qty, price };
-          })));
+          const preview = el('pre','',gearRowsMessage(finalRows));
           preview.style.cssText = 'max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
           const copied = status('');
           const copy = button('Скопировать для клиента',async () => {
@@ -4364,8 +4613,55 @@
       }
     }
     try { priceList = readGearCatalog(); }
-    catch (e) { failure(body,e,{phase:'priceList'}); return; }
-    choose(true);
+    catch (e) { settings.disabled=true; failure(body,e,{phase:'priceList'}); return; }
+    settings.disabled=true;
+    store.get(stockKey,{}).then(saved=>{
+      if (!current()) return;
+      stock={...stock,...saved};settings.disabled=false;choose(true);
+    });
+  }
+
+  function injectClientCopy() {
+    const id = /^\/crm\/deal\/details\/(\d+)/.exec(location.pathname)?.[1];
+    if (!id) return;
+    const root = document.getElementById('deal_product_editor_crm_entity_product_list_container');
+    const bar = root?.querySelector('.crm-entity-product-list-wrapper-top-panel-left-buttons');
+    if (!bar || bar.querySelector('.s1826-copy-products')) return;
+    const btn = document.createElement('button');
+    btn.type='button'; btn.className='s1826-copy-products';
+    btn.style.cssText='margin-left:10px;padding:8px 14px;border:1px solid #008372;border-radius:7px;background:#e6faf5;color:#005947;font:600 13px system-ui;cursor:pointer';
+    btn.textContent='Скопировать информацию для клиента';
+    bar.append(btn);
+    btn.onclick=async () => {
+      btn.disabled=true;
+      const box=document.createElement('dialog'), title=document.createElement('strong'), pre=document.createElement('pre');
+      const done=document.createElement('button');
+      done.type='button'; done.textContent='Закрыть'; done.onclick=()=>box.close();
+      done.style.cssText='padding:8px 16px;border:0;border-radius:8px;background:#155acf;color:white;cursor:pointer';
+      box.style.cssText='border:0;border-radius:16px;padding:24px;max-width:min(90vw,540px);color:#152842;background:white;box-shadow:0 12px 64px #16264544;font:15px system-ui';
+      pre.style.cssText='font:14px/1.6 system-ui;white-space:pre-wrap;max-height:55vh;overflow:auto';
+      box.append(title,pre,done);
+      box.onclose=()=>box.remove();
+      try {
+        const rows=await bitrixRest('crm.deal.productrows.get',{id});
+        if (!btn.isConnected || location.pathname.split('/')[4]!==id) return;
+        const text=gearRowsMessage(rows);
+        const total=root.querySelector('[data-total="totalCost"]')?.textContent.replace(/\s/g,'').replace(',','.');
+        const sums=[...root.querySelectorAll('tr.main-grid-row-body input[name$="_QUANTITY"]')];
+        if (!total || Math.round(Number(total)*100)!==rows.reduce((n,r)=>n+gearCents(r.PRICE,r.QUANTITY),0) ||
+            sums.length!==rows.length || sums.some(input=>{
+              const tr=input.closest('tr'), row=rows.find(r=>input.name.endsWith('_'+r.ID+'_QUANTITY'));
+              const sum=tr.querySelector('input[name$="_SUM"]');
+              return !row || !sum || Number(input.value.replace(',','.'))!==Number(row.QUANTITY) ||
+                Math.round(Number(sum.value.replace(/\s/g,'').replace(',','.'))*100)!==gearCents(row.PRICE,row.QUANTITY);
+            })) throw new Error('Товары отличаются от сохранённой брони. Сохраните изменения и обновите карточку.');
+        pre.textContent=text;
+        try { await navigator.clipboard.writeText(text); title.textContent='Скопировано для клиента'; }
+        catch { title.textContent='Выделите и скопируйте текст вручную'; }
+      } catch(e) { title.textContent=e.message; title.style.color='#a91e15'; }
+      finally { btn.disabled=false; }
+      document.body.append(box); box.showModal();
+    };
   }
 
   function bitrixMain() {
@@ -4447,6 +4743,7 @@
     const inject = () => {
       syncClose();
       syncDealReminders();
+      injectClientCopy();
       // Старую плавающую кнопку удаляем: URL сделки сохраняется при переходах Bitrix.
       document.getElementById('s1826-parking-deal-open')?.remove();
       for (const row of document.querySelectorAll(LINES_BUTTONS)) {
@@ -5373,6 +5670,32 @@
   function createBitrixPanel() {
     const ui = buildPanel({ id: 's1826p-bx', toggleText: null, single: true, defaultDate: isoDate(addDays(new Date(), 1)),
       position: { panel: {} }, onStart: ui => manualPasses(ui) });
+    if (!ui) return ui;
+    const panel = ui.panel, grip = panel.querySelector('h3');
+    Object.assign(grip.style,{cursor:'grab',touchAction:'none',userSelect:'none'});
+    grip.title = 'Перетащите окно за заголовок';
+    let drag;
+    const move = (x,y) => Object.assign(panel.style,{
+      left:Math.max(4,Math.min(x,innerWidth-panel.offsetWidth-4))+'px',
+      top:Math.max(4,Math.min(y,innerHeight-panel.offsetHeight-4))+'px',right:'auto',bottom:'auto'
+    });
+    grip.onpointerdown = e => {
+      if (e.button || !e.isPrimary || e.target.closest('button')) return;
+      const r=panel.getBoundingClientRect();
+      drag={id:e.pointerId,x:e.clientX-r.left,y:e.clientY-r.top};
+      grip.setPointerCapture(e.pointerId);
+      grip.style.cursor='grabbing';
+    };
+    grip.onpointermove = e => {
+      if (drag?.id === e.pointerId) move(e.clientX-drag.x,e.clientY-drag.y);
+    };
+    grip.onlostpointercapture = () => { drag=null; grip.style.cursor='grab'; };
+    const clamp = () => {
+      if (!panel.offsetWidth) return;
+      if (panel.style.bottom==='auto' || panel.offsetTop<4) move(panel.offsetLeft,panel.offsetTop);
+    };
+    window.addEventListener('resize',clamp);
+    new ResizeObserver(clamp).observe(panel);
     installCommentAction(ui);
     return ui;
   }
@@ -5399,7 +5722,13 @@
   if (location.hostname === 'my.avanguard.pro') {
     const temporaryId = temporaryJobId();
     patchPageWorld();
-    whenReady(() => avanguardMain(temporaryId));
+    whenReady(() => avanguardMain(temporaryId).catch(() => {
+      const note = document.createElement('div');
+      note.setAttribute('role', 'alert');
+      note.style.cssText = 'position:fixed;top:12px;left:12px;z-index:2147483647;padding:12px;background:white;color:#b42318';
+      note.textContent = 'Не удалось подключить скрипт. Проверьте пропуска и обновите «Посетителей».';
+      document.body.append(note);
+    }));
   } else {
     whenReady(bitrixMain);
   }

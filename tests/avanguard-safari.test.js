@@ -176,3 +176,48 @@ test('подсказка переводит в ту же вкладку, не о
   assert.ok(hint.removed);
   assert.deepEqual([opened, focused], [1, 1]);
 });
+
+test('живой Авангард отвечает через 38 секунд без прерывания и второго окна', async () => {
+  const w = setup(), panel = dialogMock(w);
+  let opened = 0;
+  w.env.openBackgroundTab = async () => {
+    opened++;
+    w.values.set('result:' + w.values.get('job').id, { stage: 'Оформляю' });
+    return { closed: false };
+  };
+  w.env.onSleep = () => {
+    const job = w.values.get('job'), now = w.env.Date.now();
+    w.values.set('pulse:' + job.id, now);
+    if (now - job.createdAt > 38000)
+      w.values.set('result:' + job.id, { done: true, results: [{ status: 'created' }] });
+  };
+  assert.equal((await w.api.dispatchJob(w.job, () => {}, panel)).results[0].status, 'created');
+  assert.equal(opened, 1);
+  assert.equal([...w.values.keys()].some(k => k.startsWith('stop:')), false);
+});
+
+test('живой сигнал без результата ограничен минутой, затем только сверка двух пропусков', async () => {
+  const w = setup(), panel = dialogMock(w), actions = [];
+  w.job.labels.push('Второй Гость');
+  w.add();
+  w.env.openBackgroundTab = async () => {
+    const job = w.values.get('job');
+    actions.push(job.action);
+    if (job.action === 'create') {
+      w.values.set('write:' + job.id, true);
+      w.values.set('result:' + job.id, { stage: 'Оформляю' });
+    } else {
+      w.values.set('result:' + job.id, { done: true, ...await w.api.runDayPassJob(job, async () => {}) });
+    }
+    return { closed: false };
+  };
+  w.env.onSleep = () => w.values.set('pulse:' + w.values.get('job').id, w.env.Date.now());
+  const out = await w.api.dispatchJob(w.job, () => {}, panel);
+  assert.deepEqual(actions, ['create', 'check']);
+  assert.deepEqual(Array.from(out.results, r => r.status), ['existing', 'error']);
+  const trace = w.api.diagnostics.get(panel);
+  assert.ok(trace.beforeVerifyMs >= 60000 && trace.beforeVerifyMs < 61000);
+  assert.equal(trace.writeAttempted, true);
+  assert.equal(trace.confirmed, 1);
+  assert.equal(w.counts()[1], 0);
+});

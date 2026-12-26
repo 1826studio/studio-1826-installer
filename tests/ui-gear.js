@@ -18,7 +18,8 @@ const mockHall = d => ({ ID:Number(d.ID), PRODUCT_ID:100, PRODUCT_NAME:d.UF_CRM_
   const browser = await (web ? webkit : chromium).launch({executablePath:web ? process.env.WEBKIT_PATH : process.env.CHROMIUM_PATH});
   try {
     const page = await browser.newPage({viewport:{width:1140,height:800}});
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(8000);
+    if (!web) await page.context().grantPermissions(['clipboard-read','clipboard-write']);
     const errors = [], writes = [], requests = [];
     let mode = 'one', extra = false, products = [mockHall(a)];
     page.on('pageerror', e=>errors.push(String(e)));
@@ -59,9 +60,12 @@ const mockHall = d => ({ ID:Number(d.ID), PRODUCT_ID:100, PRODUCT_NAME:d.UF_CRM_
     });
     await page.goto('https://1826studio.bitrix24.ru/');
     await page.evaluate(()=>{
+      const settings = new Map();
+      window.GM = {getValue:(k,d)=>settings.get(k)??d,setValue:(k,v)=>settings.set(k,v)};
       window.BX={rest:{callMethod:(m,p,cb)=>window.fixture(m,p).then(value=>cb(value?.denied?
         {error:()=>({error:'ACCESS_DENIED'})}:{data:()=>value}))}};
-      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{ window.copied=text; }}});
+      if (!/Chrome/.test(navigator.userAgent))
+        Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{ window.copied=text; },readText:async()=>window.copied}});
     });
     await page.addScriptTag({path:require.resolve('../studio1826.user.js')});
     await page.addScriptTag({path:require.resolve('../studio1826-passes.user.js')});
@@ -75,16 +79,44 @@ const mockHall = d => ({ ID:Number(d.ID), PRODUCT_ID:100, PRODUCT_NAME:d.UF_CRM_
     const submit = 'Добавить в бронирование';
     await open(); await search.waitFor();
     assert.equal(requests[0][1].CHAT_ID,'91');
+    for (const [q,name] of [['амараны','Amaran 300c'],['фрострамы','Frost-frame 8x8'],['тфрейм','T-frame set'],['рамы','T-frame set']]) {
+      await search.fill(q);
+      assert.ok(await grid.getByText(name).isVisible(),q);
+    }
+    await search.fill('');
+    await click('⚙ Количество');
+    const stock=dialog.getByLabel('Aputure Light Dome 90',{exact:true});
+    assert.equal(await stock.inputValue(),'3');
+    await stock.fill('1');
+    await click('Скопировать весь список');
+    const stockText=await page.evaluate(()=>navigator.clipboard.readText());
+    assert.match(stockText,/Aputure Light Dome 90\t1\n/);
+    assert.match(stockText,/Octa 140\t4/);
+    await shot('stock');
+    await click('Сохранить');
+    await search.waitFor();
+    await close(); await open(); await search.waitFor();
+    await click('⚙ Количество');
+    assert.equal(await stock.inputValue(),'1');
+    await stock.fill('3');
+    await click('Сохранить');
+    await search.waitFor();
     assert.equal(await grid.locator('button').count(),gearItems.length);
     await grid.getByText('Aputure Light Dome 90').click();
     await dialog.locator('.cart').getByText('Aputure Light Dome 90').waitFor();
     await click('Увеличить Aputure Light Dome 90');
+    await click('Увеличить Aputure Light Dome 90');
+    await click('Увеличить Aputure Light Dome 90');
+    await dialog.getByRole('alert').getByText(/не хватает: 1/).waitFor();
+    await click('Отмена');
+    await click('Уменьшить Aputure Light Dome 90');
     await grid.getByText('Aputure 600d Pro').click();
     await dialog.locator('.warn').waitFor();
     assert.match(await dialog.locator('.warn').innerText(),/Серпуховская · Зал 70 × 2/);
     assert.equal(await grid.locator('[data-check]').count(),1);
     assert.equal(await dialog.getByRole('button',{name:submit}).isDisabled(),true);
     await dialog.getByText(/В это время уже забронировано в других залах/).waitFor();
+    assert.match(await dialog.locator('.warn').innerText(),/На оба филиала: 7 · занято: 2 · в брони: 0 · останется: 4/);
     await shot('conflict');
     await click('Отмена');
     await search.fill('600d pro');
@@ -100,7 +132,7 @@ const mockHall = d => ({ ID:Number(d.ID), PRODUCT_ID:100, PRODUCT_NAME:d.UF_CRM_
     await click('Да, добавить');
     await click('Скопировать для клиента');
     await dialog.getByText('Скопировано',{exact:true}).waitFor();
-    assert.equal(await page.evaluate(()=>window.copied),await dialog.locator('pre').textContent());
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),await dialog.locator('pre').textContent());
     assert.match(await dialog.locator('pre').textContent(),/Итого: 9\s300 ₽/);
     assert.equal(await dialog.locator('a').getAttribute('href'),'/crm/deal/details/31/');
     assert.deepEqual(writes.map(r=>[r.ownerId,r.quantity,r.price]),[[31,2,600],[31,1,3500]]);

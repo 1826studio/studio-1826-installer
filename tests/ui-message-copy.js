@@ -115,6 +115,18 @@ const source = require('node:fs').readFileSync(require.resolve('../studio1826-pa
     await page.evaluate(() => document.querySelector('.bx-imol-content-openlines').remove());
     await buttons.waitFor({ state: 'detached' });
     assert.equal(await page.locator('.s1826p-copy-notice').count(), 0);
+    await page.evaluate(()=>{
+      document.body.insertAdjacentHTML('beforeend','<section class="bx-imol-content-openlines" style="margin-top:320px"><div class="bx-im-message-default-content__text">Иванов Иван<br>Петров Пётр</div><div class="bx-imol-textarea-buttons"></div></section>');
+    });
+    await page.locator('.s1826p-request').click();
+    const panel=page.locator('#s1826p-bx');
+    assert.match(await panel.locator('textarea').inputValue(),/Иванов Иван\nПетров П[её]тр/);
+    const grip=await panel.locator('h3').boundingBox();
+    await page.mouse.move(grip.x+12,grip.y+10);
+    await page.mouse.down(); await page.mouse.move(grip.x+170,grip.y+42,{steps:5});await page.mouse.up();
+    assert.ok((await panel.locator('h3').boundingBox()).x>grip.x+100);
+    await panel.locator('.close').click();
+    assert.equal(await page.evaluate(()=>window.sent),0);
     assert.deepEqual(errors, []);
     console.log('PASS', engine, 'deal reminder, draft, no send, copy on click, edits, history, clipboard refusal');
   } finally { await browser.close(); }
